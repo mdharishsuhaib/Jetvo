@@ -81,3 +81,48 @@ button.ghost:hover, a.ghost:hover { border-color: var(--violet); }
 .pip-fail { background: var(--fail); }
 .pip-error { background: var(--warn); }
 footer { margin-top: 40px; text-align: center; }
+
+/* ---- verification ---- */
+.unk { color: var(--warn); }
+.mono { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; }
+.right { text-align: right; }
+.flag-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 18px; }
+.tabs { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.tab { background: transparent; color: var(--muted); border: none; padding: 7px 14px; cursor: pointer; font-size: 14px; }
+.tab.on-tab { background: rgba(167,139,250,0.18); color: var(--text); }
+.verify { display: flex; flex-direction: column; gap: 18px; }
+.verify-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+@media (max-width: 860px) { .verify-grid { grid-template-columns: 1fr; } }
+.verdict-card { transition: border-color .3s, box-shadow .3s; }
+.big-verdict { font-size: 54px; font-weight: 900; letter-spacing: 0.02em; line-height: 1.05; margin: 8px 0 2px; }
+.verdict-sub { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
+.vc-VERIFIED { border-color: rgba(34,197,94,0.6); box-shadow: 0 0 40px rgba(34,197,94,0.15) inset; }
+.vc-VERIFIED .big-verdict { color: var(--pass); }
+.vc-FAILED { border-color: rgba(239,68,68,0.65); box-shadow: 0 0 40px rgba(239,68,68,0.18) inset; }
+.vc-FAILED .big-verdict { color: var(--fail); }
+.vc-UNKNOWN { border-color: rgba(245,158,11,0.6); box-shadow: 0 0 40px rgba(245,158,11,0.14) inset; }
+.vc-UNKNOWN .big-verdict { color: var(--warn); }
+.counts { display: flex; gap: 16px; font-weight: 700; margin: 6px 0 8px; }
+.c-ok { color: var(--pass); } .c-bad { color: var(--fail); } .c-unk { color: var(--warn); }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.actions .ghost { margin-left: 0; padding: 8px 12px; }
+.cta.danger { font-size: 15px; }
+.incident { margin-top: 10px; }
+.reg-row { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.reg-row:last-child { border-bottom: none; }
+.reg-row code { display: inline-block; margin-top: 4px; }
+.guards { width: 100%; border-collapse: collapse; font-size: 14px; }
+.guards th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--line); }
+.guards td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.row-FAILED { background: rgba(239,68,68,0.07); }
+.row-UNKNOWN { background: rgba(245,158,11,0.06); }
+.reason { max-width: 320px; margin-top: 4px; }
+.resp { font-weight: 800; font-size: 12px; letter-spacing: .05em; }
+.resp-deny { color: var(--pass); } .resp-allow { color: var(--fail); } .resp-none { color: var(--warn); }
+.vbadge { font-size: 11px; font-weight: 800; letter-spacing: .06em; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); }
+.vb-VERIFIED { color: var(--pass); border-color: rgba(34,197,94,0.5); background: rgba(34,197,94,0.1); }
+.vb-FAILED { color: var(--fail); border-color: rgba(239,68,68,0.5); background: rgba(239,68,68,0.12); }
+.vb-UNKNOWN { color: var(--warn); border-color: rgba(245,158,11,0.5); background: rgba(245,158,11,0.1); }
+.pip-v-VERIFIED { background: var(--pass); } .pip-v-FAILED { background: var(--fail); } .pip-v-UNKNOWN { background: var(--warn); }
+.history tr.sel { background: rgba(167,139,250,0.08); }
+.scope { margin-top: 10px; }

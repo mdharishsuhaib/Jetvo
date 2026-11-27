@@ -1,28 +1,33 @@
-# Demo video script (about 2.5 minutes)
+# Jetvo demo video script (about 2 minutes)
 
-**0:00 – The problem (20 s)**
-Show the Flagsmith dashboard at localhost:8000 with `payments_v2` ON.
-"It's 2 AM. Payments v2 is broken. You hit the kill switch. The dashboard says OFF. But did the payments actually stop?"
+Before recording: `docker compose up -d --build`, wait about 90 s (the background processor must have seen
+`payments_v2 = ON`). Open the Jetvo dashboard (:7070) and the Flagsmith dashboard (:8000) side by side.
+If you rehearsed, re-enable the flag in Flagsmith and wait 60 s again.
 
-**0:20 – Setup (20 s)**
-Show `docker compose ps`: self-hosted Flagsmith, Postgres, Toxiproxy, checkout, billing, Jetvo.
-Show `jetvo.yaml`: protected operations, allowed operations, 8 s budget, unknown state = block.
+**0:00–0:15 · The problem**
+"During an incident you switch a feature off in Flagsmith. The dashboard says OFF. But did every service actually
+stop? A cached worker, a disconnected instance or a missing guard can keep running it. Jetvo checks."
 
-**0:40 – Drill the buggy code (40 s)**
-Jetvo dashboard → Run emergency drill. Narrate as the cards fill in:
-- Normal toggle: billing FAILs. Local evaluation polls every 60 s, so it keeps capturing for a minute.
-- Control-plane disconnect: checkout FAILs. Fail-open fallback, 23 payments authorised after the kill.
-- Point at the live "Services" panel: Flagsmith says OFF, billing still believes ON, capturePayment still 4/s (red).
+**0:15–0:35 · Working application**
+Flagsmith UI: `payments_v2` is ON. Jetvo: guard registry with Payment API, Refund Worker and Background Processor,
+all heartbeating. Click **Run verification sweep**: FAILED, "flag still ON". "Every guard would currently allow it."
 
-**1:20 – Diagnosis (20 s)**
-Open a failing card: the finding, plus the fix ("Treat unknown flag state as OFF…").
+**0:35–1:05 · Emergency shutdown**
+Click **Activate kill switch + verify**. Jetvo flips the flag OFF through the Flagsmith Admin API and sweeps every
+second. Payment API and Refund Worker turn VERIFIED. Background Processor stays **ALLOWED**, observed flag **ON**,
+data 40 s old → **FAILED: Kill switch not fully enforced**.
+"The dashboard says OFF. Jetvo proves one execution point would still capture payments."
 
-**1:40 – Fix (20 s)**
-Show the 10-line `SafeFlagsmith` diff. Run `USE_JETVO_GUARD=true docker compose up -d checkout billing`.
+**1:05–1:35 · Actual verification**
+Click **resync** on the Background Processor row. It refreshes from Flagsmith, the guard denies the probe →
+**VERIFIED: All registered guards blocked**.
+Then `docker compose stop background-processor` → sweep → **UNKNOWN**. "Silence is not safety. An offline
+service is never counted as stopped."
 
-**2:00 – Prove it (25 s)**
-Run the drill again. Every scenario is PROVEN; the timeline drops to zero before the budget line.
-Open the HTML report.
+**1:35–1:50 · Evidence**
+Evidence timeline: FAILED → VERIFIED → UNKNOWN, each with a sha256. **Download receipt**, show the JSON
+(requested vs observed state, nonce, data age, scope). Terminal: `jetvo receipt` VALID, edit the verdict → TAMPERED.
 
-**2:25 – Reuse (10 s)**
-Show the GitHub Action job summary failing or passing the build. "Three lines in your service, one YAML file, one Action."
+**1:50–2:05 · Reusability**
+Show the 10-line guard integration from the README, `jetvo verify --kill` exit codes, the GitHub Actions workflow
+and `docker compose up`. "Self-hosted Flagsmith, open source, one command. Don't just switch it off. Prove it's off."

@@ -87,6 +87,95 @@ def _print_run(run: dict) -> None:
     console.print(t)
 
 
+VCOLOR = {"VERIFIED": "green", "FAILED": "red", "UNKNOWN": "yellow"}
+VEXIT = {"VERIFIED": 0, "FAILED": 1, "UNKNOWN": 2}
+
+
+@app.command()
+def verify(
+    flag: str = typer.Option("payments_v2", help="Kill-switch flag to verify"),
+    server: str = typer.Option("http://localhost:7070", help="Jetvo server (holds the guard registry)"),
+    kill: bool = typer.Option(False, "--kill", help="Switch the flag OFF in Flagsmith first, then verify"),
+    wait: Optional[float] = typer.Option(None, help="Keep re-sweeping up to N seconds until VERIFIED"),
+    out: Optional[str] = typer.Option(None, help="Write the final JSON evidence receipt here"),
+    json_out: bool = typer.Option(False, "--json", help="Print the receipt as JSON"),
+) -> None:
+    """Actively verify a kill switch. Exit code: 0 VERIFIED, 1 FAILED, 2 UNKNOWN (or Jetvo unreachable)."""
+    import httpx
+
+    base = server.rstrip("/")
+    body = {"flag": flag, "kill": kill, "sync": True, "wait_ms": int(wait * 1000) if wait is not None else None}
+    try:
+        with httpx.Client(timeout=(wait or 30) + 60) as h:
+            r = h.post(f"{base}/api/verify", json=body)
+            r.raise_for_status()
+            data = r.json()
+            rid = data["receipt"]["id"] if "receipt" in data else data["final_sweep"]
+            receipt = data.get("receipt") or h.get(f"{base}/api/sweeps/{rid}").json()
+    except httpx.HTTPError as exc:
+        console.print(f"[yellow]UNKNOWN[/] cannot reach Jetvo at {base}: {exc}")
+        raise typer.Exit(code=2)
+    if out:
+        from pathlib import Path
+
+        Path(out).write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    if json_out:
+        print(json.dumps(receipt, indent=2))
+    else:
+        if "sweeps" in data:
+            for s in data["sweeps"]:
+                console.print(f"  sweep +{s['t_ms']:>6} ms  [{VCOLOR[s['verdict']]}]{s['verdict']}[/]  {s['summary']}")
+        _print_receipt(receipt)
+        if out:
+            console.print(f"receipt: {out}")
+    raise typer.Exit(code=VEXIT[receipt["verdict"]])
+
+
+def _print_receipt(rc: dict) -> None:
+    req = rc["requested"]
+    state = {True: "ON", False: "OFF", None: "UNREADABLE"}[req.get("enabled")]
+    t = Table(title=f"Jetvo verification - {rc['flag']} (Flagsmith: {state})", show_lines=True)
+    for col in ("Service", "Guard", "Observed", "Probe", "Data age", "Status", "Reason"):
+        t.add_column(col, overflow="fold")
+    for g in rc["guards"]:
+        obs = {True: "ON", False: "OFF", None: "-"}[g["observed_flag"]]
+        age = "-" if g["config_age_ms"] is None else f"{g['config_age_ms'] / 1000:.1f}s"
+        t.add_row(g["service"], g["guard"], obs, (g["decision"] or "no answer").upper(), age,
+                  f"[{VCOLOR[g['status']]}]{g['status']}[/]", g["reason"])
+    console.print(t)
+    console.print(f"[bold {VCOLOR[rc['verdict']]}]{rc['verdict']}[/]  {rc['headline']}")
+    console.print(f"[dim]scope: registered, instrumented Jetvo guards only | sha256 {rc['integrity']['sha256'][:16]}...[/]")
+
+
+@app.command()
+def guards(server: str = typer.Option("http://localhost:7070")) -> None:
+    """List registered guard instances."""
+    import httpx
+
+    rows = httpx.get(f"{server.rstrip('/')}/api/registry", timeout=10).json()
+    t = Table(title="Jetvo guard registry")
+    for col in ("Service", "Instance", "URL", "Guards", "Heartbeat"):
+        t.add_column(col)
+    for i in rows:
+        hb = f"{i['heartbeat_age_ms'] / 1000:.0f}s ago" + (" [yellow](stale)[/]" if i["heartbeat_stale"] else "")
+        t.add_row(i["service"], i["instance_id"], i["url"], ", ".join(f"{g['name']}->{g['flag']}" for g in i["guards"]), hb)
+    console.print(t)
+
+
+@app.command()
+def receipt(path: str, key: Optional[str] = typer.Option(None, envvar="JETVO_RECEIPT_KEY")) -> None:
+    """Check a saved evidence receipt's integrity (sha256, and HMAC if a key is given)."""
+    from pathlib import Path
+
+    from .verify import check_receipt
+
+    rc = json.loads(Path(path).read_text(encoding="utf-8"))
+    res = check_receipt(rc, key)
+    color = "green" if res["valid"] else "red"
+    console.print(f"[{color}]{'VALID' if res['valid'] else 'TAMPERED'}[/] {res}  verdict={rc.get('verdict')} id={rc.get('id')}")
+    raise typer.Exit(code=0 if res["valid"] else 1)
+
+
 @app.command()
 def serve(
     config: str = typer.Option("jetvo.yaml", "--config", "-c"),

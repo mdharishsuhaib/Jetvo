@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
-import json
 
 from urllib3 import Retry
 
-from jetvo.guard import SafeFlagsmith, TrackedFlagsmith
+from jetvo.guard import Decision, SafeFlagsmith, TrackedFlagsmith, config_age_ms
 
 
 def env_bool(name: str, default: bool = False) -> bool:
@@ -44,16 +44,22 @@ class BuggyFlags:
     def __init__(self, client: TrackedFlagsmith) -> None:
         self.client = client
 
-    def evaluate(self, flag: str) -> tuple[bool, str, str]:
+    def decide(self, flag: str) -> Decision:
         source = "local" if self.client.enable_local_evaluation else "remote"
         try:
-            return bool(self.client.get_environment_flags().is_feature_enabled(flag)), source, ""
+            value = bool(self.client.get_environment_flags().is_feature_enabled(flag))
+            return Decision(value, source, "", value, config_age_ms(self.client))
         except Exception as exc:  # noqa: BLE001
-            return True, "fallback", f"{type(exc).__name__}: fail-open to ON"
+            return Decision(True, "fallback", f"{type(exc).__name__}: fail-open to ON", None, None)
+
+    def evaluate(self, flag: str) -> tuple[bool, str, str]:
+        d = self.decide(flag)
+        return d.enabled, d.source, d.detail
 
 
-def make_flags(local: bool, poll_seconds: float):
+def make_evaluator(local: bool, poll_seconds: float):
     client = make_client(local, poll_seconds)
     if env_bool("USE_JETVO_GUARD"):
-        return SafeFlagsmith(client, unknown_state="block", max_staleness_seconds=6 if local else None)
-    return BuggyFlags(client)
+        staleness = max(6.0, poll_seconds * 3)
+        return client, SafeFlagsmith(client, unknown_state="block", max_staleness_seconds=staleness if local else None)
+    return client, BuggyFlags(client)

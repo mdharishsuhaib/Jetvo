@@ -1,7 +1,9 @@
-# Runs the full Jetvo demo in CI: self-hosted Flagsmith + two services + fault proxy,
-# then drills the kill switch. Uses the guarded services, so the build should pass.
-# Flip USE_JETVO_GUARD to "false" to watch Jetvo fail the build on the buggy code.
-name: jetvo-drill
+# Runs the full Jetvo demo in CI: self-hosted Flagsmith + three guarded services + fault proxy.
+#   verify: kill the switch through Flagsmith and require VERIFIED from every registered guard.
+#   drill:  run the chaos drills.
+# The services use the Jetvo guard here, so the build should pass. Set USE_JETVO_GUARD to "false"
+# to watch Jetvo fail the build on the buggy code.
+name: jetvo
 
 on:
   push:
@@ -18,22 +20,39 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -q
 
-  drill:
+  verify-and-drill:
     runs-on: ubuntu-latest
     env:
       USE_JETVO_GUARD: "true"
     steps:
       - uses: actions/checkout@v4
-      - name: Start self-hosted Flagsmith + demo services
-        run: docker compose up -d --build --wait checkout billing toxiproxy
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install .
+      - name: Start self-hosted Flagsmith + demo services + Jetvo
+        run: docker compose up -d --build --wait payment-api refund-worker background-processor toxiproxy jetvo
+      - name: Wait for guard registration
+        run: |
+          for i in $(seq 1 30); do
+            n=$(curl -s localhost:7070/api/registry | python -c "import sys,json;print(len(json.load(sys.stdin)))" || echo 0)
+            [ "$n" -ge 3 ] && break; sleep 2
+          done
+          jetvo guards
+      - name: Kill switch + verify (exit 0 VERIFIED / 1 FAILED / 2 UNKNOWN)
+        run: jetvo verify --kill --wait 20 --out reports/receipt.json
+      - name: Re-enable flag for drills
+        run: curl -s -X POST localhost:7070/api/flags/payments_v2 -H 'content-type: application/json' -d '{"enabled":true}'
       - name: Write host-side state file
         run: |
           mkdir -p .jetvo
-          docker compose cp checkout:/state/flagsmith.json .jetvo/flagsmith.json
+          docker compose cp payment-api:/state/flagsmith.json .jetvo/flagsmith.json
       - name: Drill payments_v2
         uses: ./
         with:
           config: jetvo.yaml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: jetvo-receipt, path: reports/ }
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100

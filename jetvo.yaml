@@ -15,15 +15,20 @@ toxiproxy:
   url: http://localhost:8474
 
 services:
-  checkout:
+  payment-api:
     url: http://localhost:7001
-    proxy: flagsmith_checkout
+    proxy: flagsmith_payment_api
     traffic:
       - { method: POST, path: /checkout, every_ms: 150 }
       - { method: GET, path: /search, every_ms: 400 }
-  billing:
+  refund-worker:
     url: http://localhost:7002
-    proxy: flagsmith_billing
+    proxy: flagsmith_refund_worker
+    traffic:
+      - { method: GET, path: /refunds, every_ms: 400 }
+  background-processor:
+    url: http://localhost:7003
+    proxy: flagsmith_background_processor
     traffic:
       - { method: GET, path: /invoices, every_ms: 400 }
 
@@ -32,8 +37,14 @@ flags:
     criticality: critical
     unknown_state: block          # if the flag state is unknown, protected ops must stop
     max_propagation_ms: 8000      # every protected op must stop within this budget
-    protected_operations: [authorizePayment, capturePayment]
-    allowed_operations: [searchProducts, listInvoices]   # must keep working after the kill
+    max_staleness_ms: 15000       # guard evidence older than this is UNKNOWN, not VERIFIED
+    protected_operations: [authorizePayment, issueRefund, capturePayment]
+    allowed_operations: [searchProducts, listRefunds, listInvoices]   # must keep working after the kill
+
+verify:
+  probe_timeout_ms: 3000
+  poll_every_ms: 1000
+  wait_ms: 30000
 
 drill:
   observe_ms: 4000

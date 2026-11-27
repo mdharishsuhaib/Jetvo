@@ -1,4 +1,4 @@
-# Jetvo demo stack: self-hosted Flagsmith + fault-injection proxy + two demo services + Jetvo.
+# Jetvo demo stack: self-hosted Flagsmith + fault-injection proxy + three guarded demo services + Jetvo.
 #   docker compose up -d --build
 #   open http://localhost:7070   (Jetvo dashboard)
 #   open http://localhost:8000   (Flagsmith dashboard, login: admin@jetvo.dev / jetvo-admin-123)
@@ -62,44 +62,53 @@ services:
       flagsmith:
         condition: service_healthy
 
-  checkout:
+  payment-api:
     build: .
-    command: ["uvicorn", "demo.checkout.app:app", "--host", "0.0.0.0", "--port", "7001"]
-    environment:
-      SERVICE_NAME: checkout
+    command: ["uvicorn", "demo.service:app", "--host", "0.0.0.0", "--port", "7001"]
+    environment: &svc_env
+      ROLE: payment-api
       STATE_FILE: /state/flagsmith.json
       FLAGSMITH_API_URL: http://toxiproxy:18001/api/v1/
-      EVAL_MODE: remote
       USE_JETVO_GUARD: ${USE_JETVO_GUARD:-false}
-    volumes:
-      - state:/state
-    ports:
-      - "7001:7001"
-    depends_on:
+      JETVO_URL: http://jetvo:7070
+      JETVO_SELF_URL: http://payment-api:7001
+      JETVO_TOKEN: ${JETVO_TOKEN:-jetvo-demo-token}
+    volumes: [state:/state]
+    ports: ["7001:7001"]
+    depends_on: &svc_deps
       bootstrap:
         condition: service_completed_successfully
       toxiproxy:
         condition: service_started
 
-  billing:
+  refund-worker:
     build: .
-    command: ["uvicorn", "demo.billing.app:app", "--host", "0.0.0.0", "--port", "7002"]
+    command: ["uvicorn", "demo.service:app", "--host", "0.0.0.0", "--port", "7002"]
     environment:
-      SERVICE_NAME: billing
-      STATE_FILE: /state/flagsmith.json
+      <<: *svc_env
+      ROLE: refund-worker
       FLAGSMITH_API_URL: http://toxiproxy:18002/api/v1/
-      EVAL_MODE: local
-      POLL_SECONDS: ${BILLING_POLL_SECONDS:-}
-      USE_JETVO_GUARD: ${USE_JETVO_GUARD:-false}
-    volumes:
-      - state:/state
-    ports:
-      - "7002:7002"
-    depends_on:
-      bootstrap:
-        condition: service_completed_successfully
-      toxiproxy:
-        condition: service_started
+      JETVO_SELF_URL: http://refund-worker:7002
+      DEFAULT_POLL_SECONDS: "5"
+      POLL_SECONDS: ${REFUND_POLL_SECONDS:-}
+    volumes: [state:/state]
+    ports: ["7002:7002"]
+    depends_on: *svc_deps
+
+  # The "forgotten" worker: local evaluation with the SDK's default 60 s polling.
+  background-processor:
+    build: .
+    command: ["uvicorn", "demo.service:app", "--host", "0.0.0.0", "--port", "7003"]
+    environment:
+      <<: *svc_env
+      ROLE: background-processor
+      FLAGSMITH_API_URL: http://toxiproxy:18003/api/v1/
+      JETVO_SELF_URL: http://background-processor:7003
+      DEFAULT_POLL_SECONDS: "60"
+      POLL_SECONDS: ${PROCESSOR_POLL_SECONDS:-}
+    volumes: [state:/state]
+    ports: ["7003:7003"]
+    depends_on: *svc_deps
 
   jetvo:
     build: .
@@ -107,14 +116,16 @@ services:
     environment:
       JETVO_STATE_FILE: /state/flagsmith.json
       JETVO_REPORTS_DIR: /reports
+      JETVO_DB: /reports/jetvo.db
+      JETVO_TOKEN: ${JETVO_TOKEN:-jetvo-demo-token}
     volumes:
       - state:/state
       - ./reports:/reports
     ports:
       - "7070:7070"
     depends_on:
-      - checkout
-      - billing
+      bootstrap:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:

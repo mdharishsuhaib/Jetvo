@@ -45,6 +45,8 @@ class FlagPolicy(BaseModel):
     protected_operations: list[str]
     allowed_operations: list[str] = []
     services: list[str] | None = None
+    # Verification: a guard's flag data older than this is not accepted as evidence.
+    max_staleness_ms: int = 15000
 
 
 class DrillCfg(BaseModel):
@@ -54,6 +56,15 @@ class DrillCfg(BaseModel):
     delay_ms: int = 2500
 
 
+class VerifyCfg(BaseModel):
+    probe_timeout_ms: int = 3000
+    # An instance that hasn't heartbeated for this long is still probed (never silently dropped),
+    # but its heartbeat age is recorded in the receipt.
+    heartbeat_stale_ms: int = 20000
+    poll_every_ms: int = 1000   # kill-and-verify: re-sweep cadence while waiting for VERIFIED
+    wait_ms: int = 30000        # kill-and-verify: give up and report after this long
+
+
 class JetvoConfig(BaseModel):
     version: int = 1
     flagsmith: FlagsmithCfg = FlagsmithCfg()
@@ -61,6 +72,7 @@ class JetvoConfig(BaseModel):
     services: dict[str, ServiceCfg]
     flags: dict[str, FlagPolicy]
     drill: DrillCfg = DrillCfg()
+    verify: VerifyCfg = VerifyCfg()
     scenarios: list[ScenarioName] = list(SCENARIOS)
 
 

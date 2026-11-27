@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type Config, type LiveRun, type Run, type RunSummary, type Status } from "./api";
+import { api, type Config, type Incident, type Instance, type LiveRun, type Run, type RunSummary, type Status, type SweepSummary } from "./api";
 import Aurora from "./components/reactbits/Aurora/Aurora";
 import SplitText from "./components/reactbits/SplitText/SplitText";
 import ShinyText from "./components/reactbits/ShinyText/ShinyText";
@@ -8,6 +8,7 @@ import StarBorder from "./components/reactbits/StarBorder/StarBorder";
 import DecryptedText from "./components/reactbits/DecryptedText/DecryptedText";
 import SpotlightCard from "./components/reactbits/SpotlightCard/SpotlightCard";
 import ScenarioCard from "./components/ScenarioCard";
+import VerifyPanel from "./components/VerifyPanel";
 
 function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
@@ -27,9 +28,13 @@ export default function App() {
   const [flag, setFlag] = useState<string>("");
   const [selected, setSelected] = useState<Run | null>(null);
   const [err, setErr] = useState<string>("");
+  const [tab, setTab] = useState<"verify" | "drills">("verify");
   const status = usePoll<Status>(api.status, 1500);
   const live = usePoll<LiveRun | null>(api.current, 600);
   const runs = usePoll<RunSummary[]>(api.runs, 4000);
+  const sweeps = usePoll<SweepSummary[]>(api.sweeps, 1200);
+  const registry = usePoll<Instance[]>(api.registry, 2000);
+  const incident = usePoll<Incident | null>(api.incident, 700);
 
   useEffect(() => {
     api.config().then((c) => { setConfig(c); setFlag(Object.keys(c.flags)[0] ?? ""); }).catch((e) => setErr(String(e)));
@@ -53,7 +58,7 @@ export default function App() {
         <header>
           <div className="brand">
             <SplitText text="Jetvo" tag="h1" effect="rise" splitType="chars" delay={40} trigger="load" />
-            <ShinyText text="jettison the danger · verify it's gone" speed={3} className="tagline" />
+            <ShinyText text="Don't just switch it off. Prove it's off." speed={3} className="tagline" />
           </div>
           <a className="muted link" href={config?.flagsmith_url.replace("flagsmith:", "localhost:")} target="_blank" rel="noreferrer">self-hosted Flagsmith ↗</a>
         </header>
@@ -61,22 +66,46 @@ export default function App() {
         <section className="hero">
           <h2>
             Your dashboard says <code>OFF</code>.{" "}
-            <GradientText colors={["#f472b6", "#a78bfa", "#38bdf8"]} animationSpeed={6}>Did it actually stop?</GradientText>
+            <GradientText colors={["#f472b6", "#a78bfa", "#38bdf8"]} animationSpeed={6}>Did every guard actually stop?</GradientText>
           </h2>
           <p className="muted">
-            Jetvo flips a Flagsmith kill switch under injected network faults and watches the real side effects in every service.
-            Verdicts come from what your code <em>did</em>, not from what the flag shows.
+            Jetvo sends harmless dry-run probes through the exact guard decision each registered service uses for real traffic,
+            checks the evidence is fresh, and reports <strong className="off">VERIFIED</strong>, <strong className="on">FAILED</strong> or{" "}
+            <strong className="unk">UNKNOWN</strong>. An offline service is never counted as a stopped one.
           </p>
-        </section>
-
-        <section className="grid2">
-          <SpotlightCard className="panel" spotlightColor="rgba(167,139,250,0.2)">
-            <h3>Kill switch</h3>
+          <div className="flag-bar">
             {config && (
               <select value={flag} onChange={(e) => setFlag(e.target.value)} disabled={running}>
                 {Object.keys(config.flags).map((f) => <option key={f}>{f}</option>)}
               </select>
             )}
+            <span>
+              Flagsmith says:{" "}
+              <strong className={status?.flags[flag] ? "on" : "off"}>
+                {status?.flags[flag] === undefined || status?.flags[flag] === null ? "…" : status.flags[flag] ? "ON" : "OFF"}
+              </strong>
+            </span>
+            {!running && status?.flags[flag] !== undefined && status?.flags[flag] !== null && (
+              <button className="ghost" onClick={() => api.toggle(flag, !status?.flags[flag])}>
+                {status.flags[flag] ? "switch OFF" : "re-enable"}
+              </button>
+            )}
+            <span className="tabs">
+              <button className={tab === "verify" ? "tab on-tab" : "tab"} onClick={() => setTab("verify")}>Verification</button>
+              <button className={tab === "drills" ? "tab on-tab" : "tab"} onClick={() => setTab("drills")}>Chaos drills</button>
+            </span>
+          </div>
+        </section>
+
+        {tab === "verify" && flag && (
+          <VerifyPanel flag={flag} flagsmithOn={status?.flags[flag]} sweeps={sweeps} registry={registry} incident={incident} />
+        )}
+
+        {tab === "drills" && <>
+        <section className="grid2">
+          <SpotlightCard className="panel" spotlightColor="rgba(167,139,250,0.2)">
+            <h3>Chaos drill</h3>
+            <p className="muted small">Flip the switch under injected faults (latency, outage, hang) and measure real side effects.</p>
             {policy && (
               <ul className="policy">
                 <li>budget <strong>{policy.max_propagation_ms} ms</strong> · unknown state <strong>{policy.unknown_state}</strong></li>
@@ -84,15 +113,6 @@ export default function App() {
                 <li>must keep working: {policy.allowed_operations.map((o) => <code key={o}>{o}</code>)}</li>
               </ul>
             )}
-            <p>
-              Flagsmith says:{" "}
-              <strong className={status?.flags[flag] ? "on" : "off"}>
-                {status?.flags[flag] === undefined || status?.flags[flag] === null ? "…" : status.flags[flag] ? "ON" : "OFF"}
-              </strong>
-              {!running && status?.flags[flag] !== undefined && (
-                <button className="ghost" onClick={() => api.toggle(flag, !status?.flags[flag])}>toggle</button>
-              )}
-            </p>
             <StarBorder as="button" className="cta" onClick={start} disabled={running || !flag} color="#22c55e" duration={4}>
               {running ? "Drill running…" : "Run emergency drill"}
             </StarBorder>
@@ -185,6 +205,7 @@ export default function App() {
             </tbody>
           </table>
         </section>
+        </>}
         <footer className="muted small">Jetvo · built on open-source Flagsmith · UI components from React Bits</footer>
       </main>
     </>

@@ -111,6 +111,11 @@ class FlagsmithAdmin:
     def get_flag(self, env_key: str, feature_id: int) -> bool:
         return bool(self._feature_state(env_key, feature_id)["enabled"])
 
+    def flag_state(self, env_key: str, feature_id: int) -> dict[str, Any]:
+        """Configured state as recorded by Flagsmith (the 'requested' side of the evidence)."""
+        fs = self._feature_state(env_key, feature_id)
+        return {"enabled": bool(fs["enabled"]), "feature_state_id": fs.get("id"), "updated_at": fs.get("updated_at")}
+
     def set_flag(self, env_key: str, feature_id: int, enabled: bool) -> None:
         fs = self._feature_state(env_key, feature_id)
         self._req("PATCH", f"/environments/{env_key}/featurestates/{fs['id']}/", json={"enabled": enabled})
@@ -141,7 +146,12 @@ def bootstrap(
     password: str = "jetvo-admin-123",
     flags: tuple[str, ...] = ("payments_v2",),
 ) -> dict[str, Any]:
-    """Idempotently create org/project/env/server key/flags on a fresh self-hosted Flagsmith."""
+    """Idempotently create org/project/env/server key/flags on a fresh self-hosted Flagsmith.
+
+    Flags are only forced ON the first time (no state file yet), so restarting containers never
+    silently re-enables a kill switch an operator has turned off.
+    """
+    first_run = not Path(out).exists()
     fs = FlagsmithAdmin(flagsmith_url)
     fs.wait_healthy()
     token = fs.login_or_register(email, password)
@@ -150,8 +160,9 @@ def bootstrap(
     env_key = fs.ensure_environment(project, "Production")
     server_key = fs.ensure_server_key(env_key)
     feature_ids = {name: fs.ensure_feature(project, name) for name in flags}
-    for fid in feature_ids.values():  # demo starts with the risky feature ON
-        fs.set_flag(env_key, fid, True)
+    if first_run:  # demo starts with the risky feature ON
+        for fid in feature_ids.values():
+            fs.set_flag(env_key, fid, True)
     state = {
         "flagsmith_url": flagsmith_url,
         "token": token,

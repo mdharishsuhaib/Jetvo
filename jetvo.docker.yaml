@@ -8,16 +8,23 @@ flagsmith:
 toxiproxy:
   url: http://toxiproxy:8474
 
+# Every service listed here is EXPECTED to register a guard for each flag that protects it.
+# A missing registration is reported as UNKNOWN, never silently ignored.
 services:
-  checkout:
-    url: http://checkout:7001
-    proxy: flagsmith_checkout
+  payment-api:
+    url: http://payment-api:7001
+    proxy: flagsmith_payment_api
     traffic:
       - { method: POST, path: /checkout, every_ms: 150 }
       - { method: GET, path: /search, every_ms: 400 }
-  billing:
-    url: http://billing:7002
-    proxy: flagsmith_billing
+  refund-worker:
+    url: http://refund-worker:7002
+    proxy: flagsmith_refund_worker
+    traffic:
+      - { method: GET, path: /refunds, every_ms: 400 }
+  background-processor:
+    url: http://background-processor:7003
+    proxy: flagsmith_background_processor
     traffic:
       - { method: GET, path: /invoices, every_ms: 400 }
 
@@ -26,8 +33,14 @@ flags:
     criticality: critical
     unknown_state: block
     max_propagation_ms: 8000
-    protected_operations: [authorizePayment, capturePayment]
-    allowed_operations: [searchProducts, listInvoices]
+    max_staleness_ms: 15000
+    protected_operations: [authorizePayment, issueRefund, capturePayment]
+    allowed_operations: [searchProducts, listRefunds, listInvoices]
+
+verify:
+  probe_timeout_ms: 3000
+  poll_every_ms: 1000
+  wait_ms: 30000
 
 drill:
   observe_ms: 4000

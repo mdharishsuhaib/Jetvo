@@ -4,7 +4,7 @@ The probe answers one question for Jetvo: *did the protected operation actually 
 It does not decide anything; your code still checks the flag. Jetvo only observes.
 
     from jetvo.probe import Probe
-    probe = Probe("checkout")
+    probe = Probe("payment-api")
 
     def authorize_payment(...):
         probe.record("authorizePayment")   # call at the real side effect

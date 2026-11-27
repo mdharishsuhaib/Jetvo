@@ -82,6 +82,74 @@ export interface Status {
   services: Record<string, { reachable: boolean; flags?: Record<string, { enabled: boolean | null; source: string; detail: string }>; rates?: Record<string, number> }>;
 }
 
+export type VStatus = "VERIFIED" | "FAILED" | "UNKNOWN";
+
+export interface GuardRow {
+  service: string;
+  instance_id: string | null;
+  url: string;
+  registered: boolean;
+  guard: string;
+  status: VStatus;
+  reason: string;
+  decision: "allow" | "deny" | null;
+  observed_flag: boolean | null;
+  source: string | null;
+  config_age_ms: number | null;
+  probe_rtt_ms: number;
+  nonce: string;
+  evaluated_at: number | null;
+  heartbeat_age_ms: number | null;
+}
+
+export interface Receipt {
+  id: string;
+  incident_id: string | null;
+  flag: string;
+  created_at: number;
+  verdict: VStatus;
+  headline: string;
+  scope: string;
+  requested: { enabled: boolean | null; updated_at?: string; error?: string | null };
+  policy: { max_staleness_ms: number };
+  summary: { guards: number; instances: number; verified: number; failed: number; unknown: number };
+  guards: GuardRow[];
+  risks: string[];
+  previous_sha256: string | null;
+  integrity: { sha256: string; hmac_sha256?: string };
+}
+
+export interface SweepSummary {
+  id: string;
+  flag: string;
+  verdict: VStatus;
+  created_at: number;
+  incident_id: string | null;
+  sha256: string;
+  summary: Receipt["summary"];
+  requested: Receipt["requested"];
+}
+
+export interface Instance {
+  instance_id: string;
+  service: string;
+  url: string;
+  guards: { name: string; flag: string }[];
+  last_seen: number;
+  heartbeat_age_ms: number;
+  heartbeat_stale: boolean;
+}
+
+export interface Incident {
+  status: "running" | "done" | "error";
+  incident_id?: string;
+  verdict?: VStatus;
+  kill_at?: number;
+  time_to_verified_ms?: number | null;
+  sweeps: { id: string; verdict: VStatus }[];
+  error?: string;
+}
+
 async function j<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { headers: { "content-type": "application/json" }, ...init });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
@@ -98,4 +166,12 @@ export const api = {
     j<{ id: string }>("/api/drills", { method: "POST", body: JSON.stringify({ flag, scenarios }) }),
   toggle: (flag: string, enabled: boolean) =>
     j(`/api/flags/${flag}`, { method: "POST", body: JSON.stringify({ enabled }) }),
+  registry: () => j<Instance[]>("/api/registry"),
+  resync: (id: string) => j<{ resynced: boolean }>(`/api/instances/${id}/resync`, { method: "POST" }),
+  forget: (id: string) => j(`/api/registry/${id}`, { method: "DELETE" }),
+  sweepNow: (flag: string) => j<{ receipt: Receipt }>("/api/verify", { method: "POST", body: JSON.stringify({ flag }) }),
+  killAndVerify: (flag: string) => j("/api/verify", { method: "POST", body: JSON.stringify({ flag, kill: true }) }),
+  incident: () => j<Incident | null>("/api/verify/current"),
+  sweeps: () => j<SweepSummary[]>("/api/sweeps"),
+  sweep: (id: string) => j<Receipt>(`/api/sweeps/${id}`),
 };
