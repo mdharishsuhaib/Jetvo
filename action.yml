@@ -1,0 +1,77 @@
+name: "Jetvo kill-switch drill"
+description: "Prove your Flagsmith kill switches actually stop protected operations, under injected network faults. Fails the build if not."
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  config:
+    description: "Path to jetvo.yaml"
+    default: "jetvo.yaml"
+  flag:
+    description: "Flag to drill (default: every flag in the config)"
+    default: ""
+  scenarios:
+    description: "Space-separated scenarios (default: all in config)"
+    default: ""
+  report-dir:
+    description: "Where to write the JSON + HTML proof reports"
+    default: "jetvo-reports"
+  python-version:
+    description: "Python version used to run Jetvo"
+    default: "3.12"
+
+outputs:
+  status:
+    description: "pass | fail | error"
+    value: ${{ steps.drill.outputs.status }}
+
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install Jetvo
+      shell: bash
+      run: pip install "${{ github.action_path }}"
+    - name: Run drill
+      id: drill
+      shell: bash
+      env:
+        JETVO_CONFIG: ${{ inputs.config }}
+        JETVO_FLAG: ${{ inputs.flag }}
+        JETVO_SCENARIOS: ${{ inputs.scenarios }}
+        JETVO_REPORT_DIR: ${{ inputs.report-dir }}
+      run: |
+        args=(drill -c "$JETVO_CONFIG" --report-dir "$JETVO_REPORT_DIR")
+        [ -n "$JETVO_FLAG" ] && args+=(--flag "$JETVO_FLAG")
+        for s in $JETVO_SCENARIOS; do args+=(-s "$s"); done
+        set +e
+        jetvo "${args[@]}"
+        code=$?
+        set -e
+        case $code in 0) st=pass;; 1) st=fail;; *) st=error;; esac
+        echo "status=$st" >> "$GITHUB_OUTPUT"
+        {
+          echo "## Jetvo kill-switch drill: ${st^^}"
+          python - "$JETVO_REPORT_DIR" <<'PY'
+        import json, pathlib, sys
+        for f in sorted(pathlib.Path(sys.argv[1]).glob("jetvo-*.json")):
+            run = json.loads(f.read_text())
+            print(f"\n**{run['flag']}**: {run['status'].upper()}\n")
+            print("| Scenario | Service | Verdict | Flag seen OFF | Runs past budget | Finding |")
+            print("|---|---|---|---|---|---|")
+            for sc in run["scenarios"]:
+                for name, r in sc["services"].items():
+                    prop = "never" if r["propagation_ms"] is None else f"{r['propagation_ms']} ms"
+                    print(f"| {sc['title']} | {name} | {r['verdict'].upper()} | {prop} | {r['leaked_executions']} | {r['finding']} |")
+        PY
+        } >> "$GITHUB_STEP_SUMMARY"
+        exit $code
+    - name: Upload proof reports
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: jetvo-reports
+        path: ${{ inputs.report-dir }}

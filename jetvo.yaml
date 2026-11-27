@@ -1,0 +1,46 @@
+# Jetvo config for running the CLI from your machine against the docker compose stack.
+#   jetvo drill -c jetvo.yaml
+version: 1
+
+flagsmith:
+  url: http://localhost:8000
+  # Either point at the state file written by `jetvo bootstrap`...
+  state_file: ${JETVO_STATE_FILE:-.jetvo/flagsmith.json}
+  # ...or set these explicitly for your own Flagsmith:
+  # token: ${FLAGSMITH_ADMIN_TOKEN}
+  # environment_key: ${FLAGSMITH_ENVIRONMENT_KEY}
+  # project: 1
+
+toxiproxy:
+  url: http://localhost:8474
+
+services:
+  checkout:
+    url: http://localhost:7001
+    proxy: flagsmith_checkout
+    traffic:
+      - { method: POST, path: /checkout, every_ms: 150 }
+      - { method: GET, path: /search, every_ms: 400 }
+  billing:
+    url: http://localhost:7002
+    proxy: flagsmith_billing
+    traffic:
+      - { method: GET, path: /invoices, every_ms: 400 }
+
+flags:
+  payments_v2:
+    criticality: critical
+    unknown_state: block          # if the flag state is unknown, protected ops must stop
+    max_propagation_ms: 8000      # every protected op must stop within this budget
+    protected_operations: [authorizePayment, capturePayment]
+    allowed_operations: [searchProducts, listInvoices]   # must keep working after the kill
+
+drill:
+  observe_ms: 4000
+  delay_ms: 2500
+
+scenarios:
+  - normal_toggle
+  - network_delay
+  - control_plane_disconnect
+  - stale_configuration

@@ -1,0 +1,7 @@
+**/node_modules
+**/dist
+.venv
+reports
+.jetvo
+**/__pycache__
+.git

@@ -1,0 +1,121 @@
+# Jetvo demo stack: self-hosted Flagsmith + fault-injection proxy + two demo services + Jetvo.
+#   docker compose up -d --build
+#   open http://localhost:7070   (Jetvo dashboard)
+#   open http://localhost:8000   (Flagsmith dashboard, login: admin@jetvo.dev / jetvo-admin-123)
+
+name: jetvo
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: flagsmith
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d flagsmith -U postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  flagsmith:
+    image: flagsmith/flagsmith:latest
+    environment:
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/flagsmith
+      DJANGO_ALLOWED_HOSTS: "*"
+      DJANGO_SECRET_KEY: jetvo-local-demo-secret
+      ENVIRONMENT: production
+      ALLOW_REGISTRATION_WITHOUT_INVITE: "true"
+      ENABLE_ADMIN_ACCESS_USER_PASS: "true"
+      # Apply flag changes to the environment document immediately (no async task processor).
+      TASK_RUN_METHOD: SYNCHRONOUSLY
+      FLAGSMITH_DOMAIN: localhost:8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  # Every demo service reaches Flagsmith through its own Toxiproxy proxy,
+  # so Jetvo can inject latency / outages per service.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./infra/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "8474:8474"
+
+  bootstrap:
+    build: .
+    command: ["jetvo", "bootstrap", "--flagsmith-url", "http://flagsmith:8000", "--out", "/state/flagsmith.json"]
+    volumes:
+      - state:/state
+    depends_on:
+      flagsmith:
+        condition: service_healthy
+
+  checkout:
+    build: .
+    command: ["uvicorn", "demo.checkout.app:app", "--host", "0.0.0.0", "--port", "7001"]
+    environment:
+      SERVICE_NAME: checkout
+      STATE_FILE: /state/flagsmith.json
+      FLAGSMITH_API_URL: http://toxiproxy:18001/api/v1/
+      EVAL_MODE: remote
+      USE_JETVO_GUARD: ${USE_JETVO_GUARD:-false}
+    volumes:
+      - state:/state
+    ports:
+      - "7001:7001"
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      toxiproxy:
+        condition: service_started
+
+  billing:
+    build: .
+    command: ["uvicorn", "demo.billing.app:app", "--host", "0.0.0.0", "--port", "7002"]
+    environment:
+      SERVICE_NAME: billing
+      STATE_FILE: /state/flagsmith.json
+      FLAGSMITH_API_URL: http://toxiproxy:18002/api/v1/
+      EVAL_MODE: local
+      POLL_SECONDS: ${BILLING_POLL_SECONDS:-}
+      USE_JETVO_GUARD: ${USE_JETVO_GUARD:-false}
+    volumes:
+      - state:/state
+    ports:
+      - "7002:7002"
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      toxiproxy:
+        condition: service_started
+
+  jetvo:
+    build: .
+    command: ["jetvo", "serve", "--config", "/app/jetvo.docker.yaml", "--host", "0.0.0.0", "--port", "7070"]
+    environment:
+      JETVO_STATE_FILE: /state/flagsmith.json
+      JETVO_REPORTS_DIR: /reports
+    volumes:
+      - state:/state
+      - ./reports:/reports
+    ports:
+      - "7070:7070"
+    depends_on:
+      - checkout
+      - billing
+
+volumes:
+  pgdata:
+  state:

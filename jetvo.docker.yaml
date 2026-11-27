@@ -1,0 +1,40 @@
+# Jetvo config used inside docker compose (service names resolve on the compose network).
+version: 1
+
+flagsmith:
+  url: http://flagsmith:8000
+  state_file: ${JETVO_STATE_FILE:-/state/flagsmith.json}
+
+toxiproxy:
+  url: http://toxiproxy:8474
+
+services:
+  checkout:
+    url: http://checkout:7001
+    proxy: flagsmith_checkout
+    traffic:
+      - { method: POST, path: /checkout, every_ms: 150 }
+      - { method: GET, path: /search, every_ms: 400 }
+  billing:
+    url: http://billing:7002
+    proxy: flagsmith_billing
+    traffic:
+      - { method: GET, path: /invoices, every_ms: 400 }
+
+flags:
+  payments_v2:
+    criticality: critical
+    unknown_state: block
+    max_propagation_ms: 8000
+    protected_operations: [authorizePayment, capturePayment]
+    allowed_operations: [searchProducts, listInvoices]
+
+drill:
+  observe_ms: 4000
+  delay_ms: 2500
+
+scenarios:
+  - normal_toggle
+  - network_delay
+  - control_plane_disconnect
+  - stale_configuration

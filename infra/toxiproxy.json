@@ -1,0 +1,14 @@
+[
+  {
+    "name": "flagsmith_checkout",
+    "listen": "0.0.0.0:18001",
+    "upstream": "flagsmith:8000",
+    "enabled": true
+  },
+  {
+    "name": "flagsmith_billing",
+    "listen": "0.0.0.0:18002",
+    "upstream": "flagsmith:8000",
+    "enabled": true
+  }
+]

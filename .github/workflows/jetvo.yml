@@ -1,0 +1,39 @@
+# Runs the full Jetvo demo in CI: self-hosted Flagsmith + two services + fault proxy,
+# then drills the kill switch. Uses the guarded services, so the build should pass.
+# Flip USE_JETVO_GUARD to "false" to watch Jetvo fail the build on the buggy code.
+name: jetvo-drill
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+  drill:
+    runs-on: ubuntu-latest
+    env:
+      USE_JETVO_GUARD: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start self-hosted Flagsmith + demo services
+        run: docker compose up -d --build --wait checkout billing toxiproxy
+      - name: Write host-side state file
+        run: |
+          mkdir -p .jetvo
+          docker compose cp checkout:/state/flagsmith.json .jetvo/flagsmith.json
+      - name: Drill payments_v2
+        uses: ./
+        with:
+          config: jetvo.yaml
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 100
