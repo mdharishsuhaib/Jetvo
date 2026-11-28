@@ -47,8 +47,17 @@ jobs:
       - name: Kill switch + verify (exit 0 VERIFIED / 1 FAILED / 2 UNKNOWN)
         run: |
           mkdir -p reports
-          set -o pipefail
-          jetvo verify --kill --wait 20 --out reports/receipt.json 2>&1 | tee reports/verify.log
+          set +e
+          jetvo verify --kill --wait 20 --out reports/receipt.json > reports/verify.log 2>&1
+          code=$?
+          set -e
+          cat reports/verify.log
+          if [ "$code" -ne 0 ]; then
+            reg=$(curl -s -H "Authorization: Bearer $JETVO_ADMIN_TOKEN" localhost:7070/api/registry | head -c 600)
+            msg=$(printf 'exit %s\n%s\nregistry: %s' "$code" "$(tail -c 2500 reports/verify.log)" "$reg" | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=jetvo verify exit $code::$msg"
+          fi
+          exit $code
       - name: Verification verdict in the job summary
         if: always()
         run: |
