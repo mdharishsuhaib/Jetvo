@@ -1,0 +1,435 @@
+{
+  "ran_at": "2026-11-28T01:16:30+0530",
+  "workspace": "lumen-tickets-5bd4",
+  "passed": 47,
+  "total": 47,
+  "business_traffic_generated": 0,
+  "checks": [
+    {
+      "check": "jetvo is up",
+      "pass": true,
+      "evidence": {
+        "ok": true,
+        "watch_running": true,
+        "last_check_age_ms": 1650,
+        "flagsmith_error": null,
+        "watch_error": null,
+        "database": "ok",
+        "workspaces_unhealthy": 0,
+        "workspaces_watching": 2,
+        "ha": {
+          "mode": "single",
+          "role": "leader"
+        }
+      },
+      "at": "01:15:29"
+    },
+    {
+      "check": "owner signs in again (rerun)",
+      "pass": true,
+      "evidence": 200,
+      "at": "01:15:29"
+    },
+    {
+      "check": "owner sees only their own workspace",
+      "pass": true,
+      "evidence": [
+        "lumen-tickets-5bd4"
+      ],
+      "at": "01:15:29"
+    },
+    {
+      "check": "Flagsmith connection test lists real projects/environments/features",
+      "pass": true,
+      "evidence": {
+        "latency_ms": 176,
+        "features": [
+          "payments_v2"
+        ]
+      },
+      "at": "01:15:29"
+    },
+    {
+      "check": "Flagsmith connected; token stored encrypted, browser sees only a hint",
+      "pass": true,
+      "evidence": null,
+      "at": "01:15:29"
+    },
+    {
+      "check": "workspace API never returns the Flagsmith token",
+      "pass": true,
+      "evidence": null,
+      "at": "01:15:29"
+    },
+    {
+      "check": "kill-switch policy declared for the app's real guard",
+      "pass": true,
+      "evidence": "{\"ok\":true}",
+      "at": "01:15:30"
+    },
+    {
+      "check": "a flag Flagsmith doesn't have is refused",
+      "pass": true,
+      "evidence": 400,
+      "at": "01:15:30"
+    },
+    {
+      "check": "alert channels saved (webhook URL encrypted, not echoed)",
+      "pass": true,
+      "evidence": [
+        {
+          "type": "webhook",
+          "target": "webhook \u00b7 host.docker.internal:7199"
+        },
+        {
+          "type": "email",
+          "target": "oncall@lumen-tickets.example",
+          "via": "mailpit:1025 (none)"
+        }
+      ],
+      "at": "01:15:45"
+    },
+    {
+      "check": "test alert delivered to every channel",
+      "pass": true,
+      "evidence": [
+        {
+          "at": 1795808745394,
+          "event": "test",
+          "flag": null,
+          "channel": "webhook",
+          "target": "webhook \u00b7 host.docker.internal:7199",
+          "ok": true,
+          "error": null,
+          "receipt": null,
+          "subject": "[Jetvo] INFO \u00b7 Test alert (not an incident) \u00b7 Lumen Tickets"
+        },
+        {
+          "at": 1795808745485,
+          "event": "test",
+          "flag": null,
+          "channel": "email",
+          "target": "oncall@lumen-tickets.example",
+          "ok": true,
+          "error": null,
+          "receipt": null,
+          "subject": "[Jetvo] INFO \u00b7 Test alert (not an incident) \u00b7 Lumen Tickets"
+        }
+      ],
+      "at": "01:15:45"
+    },
+    {
+      "check": "application credential issued (secret shown once)",
+      "pass": true,
+      "evidence": "b03718af",
+      "at": "01:15:45"
+    },
+    {
+      "check": "shop-node registered into the new workspace",
+      "pass": true,
+      "evidence": "shop-node-555779eabc32-dbe7e4",
+      "at": "01:15:54"
+    },
+    {
+      "check": "registration reports genuine runtime identity",
+      "pass": true,
+      "evidence": {
+        "name": "jetvo-node",
+        "version": "1.0.0"
+      },
+      "at": "01:15:54"
+    },
+    {
+      "check": "the revoked old credential is refused",
+      "pass": true,
+      "evidence": 401,
+      "at": "01:15:54"
+    },
+    {
+      "check": "the app's instance is NOT visible in the default workspace",
+      "pass": true,
+      "evidence": [
+        "background-processor-8e2fe5b46737-47a020",
+        "payment-api-c62628dc84ef-34281c",
+        "refund-worker-ecc54ae27a0d-389d3f"
+      ],
+      "at": "01:15:54"
+    },
+    {
+      "check": "the new workspace sees only its own app",
+      "pass": true,
+      "evidence": [
+        "shop-node"
+      ],
+      "at": "01:15:54"
+    },
+    {
+      "check": "owner of Lumen gets 404 for the default workspace (existence not leaked)",
+      "pass": true,
+      "evidence": 404,
+      "at": "01:15:54"
+    },
+    {
+      "check": "anonymous request refused",
+      "pass": true,
+      "evidence": 401,
+      "at": "01:15:55"
+    },
+    {
+      "check": "cookie session without CSRF header refused",
+      "pass": true,
+      "evidence": 403,
+      "at": "01:15:55"
+    },
+    {
+      "check": "the app's credential can't register as another service",
+      "pass": true,
+      "evidence": 401,
+      "at": "01:15:55"
+    },
+    {
+      "check": "viewer can read",
+      "pass": true,
+      "evidence": null,
+      "at": "01:15:56"
+    },
+    {
+      "check": "viewer cannot flip the kill switch",
+      "pass": true,
+      "evidence": null,
+      "at": "01:15:56"
+    },
+    {
+      "check": "viewer cannot create credentials",
+      "pass": true,
+      "evidence": null,
+      "at": "01:15:56"
+    },
+    {
+      "check": "operator flips the real Flagsmith flag",
+      "pass": true,
+      "evidence": {
+        "flag": "payments_v2",
+        "enabled": false
+      },
+      "at": "01:15:58"
+    },
+    {
+      "check": "continuous watch proves the app's guard now blocks: VERIFIED",
+      "pass": true,
+      "evidence": {
+        "summary": {
+          "guards": 1,
+          "instances": 1,
+          "verified": 1,
+          "failed": 0,
+          "unknown": 0,
+          "blocked_unproven": 0
+        },
+        "after_s": 8.9,
+        "check_ms": 154
+      },
+      "at": "01:16:06"
+    },
+    {
+      "check": "the app itself reports the flag off from its own Flagsmith poll",
+      "pass": true,
+      "evidence": {
+        "enabled": false,
+        "source": "local",
+        "observedFlag": false,
+        "configAgeMs": 3238
+      },
+      "at": "01:16:06"
+    },
+    {
+      "check": "traffic counters are the guard's own (or reported missing), never invented",
+      "pass": true,
+      "evidence": {
+        "guards_reporting": 1,
+        "guards_silent": 0,
+        "executed_since_last": 0,
+        "blocked_since_last": 0,
+        "executed_total": 0,
+        "blocked_total": 0,
+        "note": "counters of real requests reported by the guards themselves; Jetvo generates none"
+      },
+      "at": "01:16:06"
+    },
+    {
+      "check": "silent app is UNKNOWN, not VERIFIED",
+      "pass": true,
+      "evidence": {
+        "summary": {
+          "guards": 1,
+          "instances": 1,
+          "verified": 0,
+          "failed": 0,
+          "unknown": 1,
+          "blocked_unproven": 0
+        },
+        "after_s": 2.1
+      },
+      "at": "01:16:11"
+    },
+    {
+      "check": "app back -> VERIFIED again, automatically",
+      "pass": true,
+      "evidence": {
+        "after_s": 4.1
+      },
+      "at": "01:16:16"
+    },
+    {
+      "check": "alert recorded: flag.changed",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:19"
+    },
+    {
+      "check": "alert recorded: verification.verified",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:19"
+    },
+    {
+      "check": "alert recorded: guard.disconnected",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:19"
+    },
+    {
+      "check": "alert recorded: guard.reconnected",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:19"
+    },
+    {
+      "check": "every incident of this run reached both the webhook and the email channel",
+      "pass": true,
+      "evidence": {
+        "flag.changed": [
+          "email",
+          "webhook"
+        ],
+        "verification.verified": [
+          "email",
+          "webhook"
+        ],
+        "verification.unknown": [
+          "email",
+          "webhook"
+        ],
+        "guard.disconnected": [
+          "email",
+          "webhook"
+        ],
+        "guard.reconnected": [
+          "email",
+          "webhook"
+        ]
+      },
+      "at": "01:16:19"
+    },
+    {
+      "check": "webhook receiver got Jetvo's alerts",
+      "pass": true,
+      "evidence": "7 webhook POSTs",
+      "at": "01:16:19"
+    },
+    {
+      "check": "email alerts reached the workspace's recipient (Mailpit)",
+      "pass": true,
+      "evidence": [
+        "[Jetvo] WARNING \u00b7 Kill switch OFF, enforcement could not be proven \u00b7 payments_v2 \u00b7 Lumen Tickets",
+        "[Jetvo] RESOLVED \u00b7 Kill switch proven OFF on every registered guard \u00b7 payments_v2 \u00b7 Lumen Tickets",
+        "[Jetvo] CRITICAL \u00b7 Kill switch OFF, but guards would still run \u00b7 payments_v2 \u00b7 Lumen Tickets",
+        "[Jetvo] INFO \u00b7 Kill-switch flag changed in Flagsmith  \u00b7 payments_v2 \u00b7 Lumen Tickets",
+        "[Jetvo] RESOLVED \u00b7 A guard is answering again \u00b7 payments_v2 \u00b7 Lumen Tickets"
+      ],
+      "at": "01:16:20"
+    },
+    {
+      "check": "Lumen's alerts are not in the default workspace's log",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:20"
+    },
+    {
+      "check": "sessions survive the restart (persistent store)",
+      "pass": true,
+      "evidence": 200,
+      "at": "01:16:25"
+    },
+    {
+      "check": "receipts persisted across restart",
+      "pass": true,
+      "evidence": {
+        "before": 138,
+        "after": 139
+      },
+      "at": "01:16:25"
+    },
+    {
+      "check": "the restart is visible as a monitoring gap",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:25"
+    },
+    {
+      "check": "Lumen workspace resumes verification after restart",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:25"
+    },
+    {
+      "check": "default workspace resumes too",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:25"
+    },
+    {
+      "check": "lumen receipt chain verifies (no tampered or dangling receipt)",
+      "pass": true,
+      "evidence": {
+        "checked": 139,
+        "linear": true,
+        "reachable_from_head": 139,
+        "forks": 0
+      },
+      "at": "01:16:25"
+    },
+    {
+      "check": "default receipt chain verifies (no tampered or dangling receipt)",
+      "pass": true,
+      "evidence": {
+        "checked": 773,
+        "linear": false,
+        "reachable_from_head": 772,
+        "forks": 1
+      },
+      "at": "01:16:25"
+    },
+    {
+      "check": "receipt ledgers are disjoint between workspaces",
+      "pass": true,
+      "evidence": {
+        "lumen": 139,
+        "default": 500
+      },
+      "at": "01:16:26"
+    },
+    {
+      "check": "Prometheus metrics expose both workspaces",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:26"
+    },
+    {
+      "check": "flag restored ON, and that change was alerted too",
+      "pass": true,
+      "evidence": null,
+      "at": "01:16:30"
+    }
+  ]
+}

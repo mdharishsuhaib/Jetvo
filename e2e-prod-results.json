@@ -1,0 +1,250 @@
+{
+  "ran_at": "2026-11-28T01:14:42+0530",
+  "profile": "deploy/compose.prod.yml, JETVO_DOMAIN=localhost",
+  "passed": 27,
+  "total": 27,
+  "business_traffic_generated": 0,
+  "checks": [
+    {
+      "check": "HTTPS: /api/health through Caddy",
+      "pass": true,
+      "evidence": {
+        "ok": true,
+        "watch_running": true,
+        "last_check_age_ms": null,
+        "flagsmith_error": null,
+        "watch_error": null,
+        "database": "ok",
+        "workspaces_unhealthy": 0,
+        "workspaces_watching": 0,
+        "ha": {
+          "mode": "single",
+          "role": "leader"
+        }
+      },
+      "at": "01:13:35"
+    },
+    {
+      "check": "security headers set by the proxy",
+      "pass": true,
+      "evidence": {
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "x-frame-options": "DENY"
+      },
+      "at": "01:13:35"
+    },
+    {
+      "check": "plain HTTP is redirected to HTTPS",
+      "pass": true,
+      "evidence": "308 -> https://localhost/",
+      "at": "01:13:36"
+    },
+    {
+      "check": "metrics are not public",
+      "pass": true,
+      "evidence": 401,
+      "at": "01:13:36"
+    },
+    {
+      "check": "Jetvo runs on PostgreSQL, schema migrated",
+      "pass": true,
+      "evidence": [
+        "jetvo_build_info{version=\"0.2.0\",database=\"postgres\"} 1",
+        "jetvo_database_up 1",
+        "jetvo_schema_version 6"
+      ],
+      "at": "01:13:36"
+    },
+    {
+      "check": "system view: database url is redacted",
+      "pass": true,
+      "evidence": "postgresql://jetvo-db:5432/jetvo",
+      "at": "01:13:36"
+    },
+    {
+      "check": "admin sign-in sets a Secure, HttpOnly, SameSite cookie",
+      "pass": true,
+      "evidence": "HttpOnly; Max-Age=43200; Path=/; SameSite=strict; Secure",
+      "at": "01:13:36"
+    },
+    {
+      "check": "self-service sign-up is off by default in production",
+      "pass": true,
+      "evidence": 403,
+      "at": "01:13:36"
+    },
+    {
+      "check": "workspace connects to a Flagsmith on another network",
+      "pass": true,
+      "evidence": {
+        "url": "http://host.docker.internal:8000",
+        "project": 1,
+        "project_name": "Payments",
+        "environment_key": "kxCdiKWJwgVjmpNyD4ZYMC",
+        "environment_name": "Production",
+        "token_type": "token",
+        "token": "set (\u20264986)",
+        "connected_at": 1795808617755,
+        "connected_by": "admin"
+      },
+      "at": "01:13:37"
+    },
+    {
+      "check": "kill-switch policy saved",
+      "pass": true,
+      "evidence": "{\"ok\":true}",
+      "at": "01:13:38"
+    },
+    {
+      "check": "watch reads the live flag from that Flagsmith",
+      "pass": true,
+      "evidence": {
+        "requested": true,
+        "verdict": "FAILED",
+        "summary": {
+          "guards": 0,
+          "instances": 0,
+          "verified": 0,
+          "failed": 0,
+          "unknown": 0,
+          "blocked_unproven": 0
+        }
+      },
+      "at": "01:13:40"
+    },
+    {
+      "check": "no guards registered is never VERIFIED",
+      "pass": true,
+      "evidence": {
+        "verdict": "FAILED",
+        "requested_on": true
+      },
+      "at": "01:13:40"
+    },
+    {
+      "check": "database down -> Jetvo /api/health 503 with the reason",
+      "pass": true,
+      "evidence": "503 {\"ok\":false,\"watch_running\":true,\"last_check_age_ms\":null,\"flagsmith_error\":null,\"watch_error\":null,\"database\":\"down\",\"workspaces_unhealthy\":0,\"workspaces_w",
+      "at": "01:13:49"
+    },
+    {
+      "check": "... and the public HTTPS URL returns that 503 (the external uptime monitor alarms)",
+      "pass": true,
+      "evidence": {
+        "ok": false,
+        "watch_running": true,
+        "last_check_age_ms": null,
+        "flagsmith_error": null,
+        "watch_error": "watch could not complete a check: RuntimeError: PostgreSQL unavailable (reconnect failed moments ago; retrying shortly)",
+        "database": "down",
+        "workspaces_unhealthy": 0,
+        "workspaces_watching": 1,
+        "ha": {
+          "mode": "single",
+          "role": "leader"
+        }
+      },
+      "at": "01:13:49"
+    },
+    {
+      "check": "the API itself stays up during the outage (agents of healthy workspaces are not cut off)",
+      "pass": true,
+      "evidence": 200,
+      "at": "01:13:49"
+    },
+    {
+      "check": "database back -> Jetvo reconnects by itself, public URL healthy again",
+      "pass": true,
+      "evidence": null,
+      "at": "01:13:54"
+    },
+    {
+      "check": "Flagsmith token is encrypted in PostgreSQL",
+      "pass": true,
+      "evidence": "{\"url\": \"http://host.docker.internal:8000\", \"token_type\": \"token\", \"project\": 1, \"project_\u2026",
+      "at": "01:13:55"
+    },
+    {
+      "check": "session survives the crash (PostgreSQL)",
+      "pass": true,
+      "evidence": 200,
+      "at": "01:14:35"
+    },
+    {
+      "check": "the unmonitored window is recorded",
+      "pass": true,
+      "evidence": {
+        "from": 1795808634936,
+        "to": 1795808673585,
+        "ms": 38649,
+        "clean_shutdown": false
+      },
+      "at": "01:14:35"
+    },
+    {
+      "check": "watch.gap alert raised for the customer workspace",
+      "pass": true,
+      "evidence": [
+        "watch.gap"
+      ],
+      "at": "01:14:35"
+    },
+    {
+      "check": "backup written by the backup service",
+      "pass": true,
+      "evidence": "jetvo-20261127T194435Z-e2e.sql.gz 5590 bytes",
+      "at": "01:14:36"
+    },
+    {
+      "check": "workspace deleted (simulated disaster)",
+      "pass": true,
+      "evidence": null,
+      "at": "01:14:36"
+    },
+    {
+      "check": "restore.ps1 completed",
+      "pass": true,
+      "evidence": [
+        "restored jetvo-20261127T194435Z-e2e.sql.gz; Jetvo restarted. The first receipt of the new watch session records the unmonitored window."
+      ],
+      "at": "01:14:40"
+    },
+    {
+      "check": "workspace is back after restore",
+      "pass": true,
+      "evidence": [
+        "default",
+        "acme-payments-35cd"
+      ],
+      "at": "01:14:42"
+    },
+    {
+      "check": "restored Flagsmith token still decrypts (same JETVO_SECRET_KEY)",
+      "pass": true,
+      "evidence": {
+        "configured": true,
+        "problem": null,
+        "token_hint": null
+      },
+      "at": "01:14:42"
+    },
+    {
+      "check": "receipts restored",
+      "pass": true,
+      "evidence": {
+        "before": 2,
+        "after": 3
+      },
+      "at": "01:14:42"
+    },
+    {
+      "check": "restored receipt chain verifies",
+      "pass": true,
+      "evidence": {
+        "checked": 3,
+        "linear": true
+      },
+      "at": "01:14:42"
+    }
+  ]
+}

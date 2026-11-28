@@ -1,3 +1,5 @@
+<p><img src="docs/img/logo.webp" alt="Jetvo" height="56"></p>
+
 # Jetvo
 
 **Don't just switch it off. Prove it's off.**
@@ -39,9 +41,35 @@ Jetvo adds a **runtime enforcement verification layer** on top of Flagsmith:
 | **FAILED** | At least one registered guard would still **allow** the protected operation (or the flag is still ON in Flagsmith). |
 | **UNKNOWN** | A guard is unreachable, timed out, missing, stale, denies only via fail-closed fallback, or an expected service never registered. |
 
+### Protected is not the same as proven
+
+Jetvo answers two different questions and never merges them:
+
+1. **Protection:** is the operation blocked right now? `SafeFlagsmith` fails closed, so an unreachable
+   Flagsmith or an over-age cache blocks the operation.
+2. **Proof:** did this guard demonstrably receive the kill-switch state? Only fresh flag data reading OFF counts.
+
+| Runtime situation | Verdict | `protection` on the receipt |
+|---|---|---|
+| Fresh Flagsmith state confirms OFF, guard denies | **VERIFIED** | `proven-off` |
+| Guard still allows execution | **FAILED** | `still-runs` |
+| Guard blocks because Flagsmith is unreachable (fail-closed fallback) | **UNKNOWN** | `blocked-unproven` |
+| Cached state exceeds the permitted age | **UNKNOWN** | `blocked-unproven` |
+| Registered service is unreachable | **UNKNOWN** | `no-answer` |
+
+A fail-closed guard keeps you safe, but it is not evidence that the kill switch propagated. The receipt says so per
+guard, and the sweep headline counts how many guards are "protected right now, but not proven".
+This table is a unit test (`test_protection_is_never_confused_with_proof`).
+
 5. Every sweep produces a **JSON evidence receipt**: requested state (from the Flagsmith Admin API), observed state,
    probe response, data age, RTT, nonce, instance identity and reason per guard. Receipts are SHA-256 sealed and
    hash-chained to the previous receipt (optional HMAC with `JETVO_RECEIPT_KEY`), and `jetvo receipt` detects tampering.
+
+**What "tamper-evident" means here.** The chain detects an edited, removed or reordered receipt. It is not
+immutable storage and not independent attestation: someone with write access to the Jetvo database who rewrites
+the whole chain and recomputes every hash would not be detected by the hash alone. Setting `JETVO_RECEIPT_KEY`
+adds an HMAC, so a rewrite also needs that key. For stronger guarantees, ship receipts to append-only storage you
+don't control from the Jetvo host.
 
 **The rule Jetvo never breaks:** *no events is not evidence.* An offline service produces zero executions. Jetvo
 reports it as **UNKNOWN**, never VERIFIED.
@@ -89,24 +117,73 @@ $ jetvo receipt tampered.json          -> TAMPERED   (verdict edited from VERIFI
 
 ## Quick start (5 minutes)
 
-Requires Docker.
+Requires Docker and Python 3 (only used to generate random secrets).
 
 ```bash
-git clone https://github.com/<you>/jetvo && cd jetvo
+git clone https://github.com/mdharishsuhaib/Jetvo.git jetvo && cd jetvo
+./scripts/init-env.sh            # Windows: .\scripts\init-env.ps1
 docker compose up -d --build
 ```
 
-- Jetvo dashboard: http://localhost:7070
-- Flagsmith dashboard: http://localhost:8000 (login `admin@jetvo.dev` / `jetvo-admin-123`)
+`init-env` writes a git-ignored `.env` with random credentials for *this* install: Postgres password, Django secret,
+Flagsmith admin login, the demo guard token, and the Jetvo **operator password** and **automation token**. Nothing
+usable is committed. See [`.env.example`](.env.example). Re-running it only adds keys that are missing.
+The Flagsmith server-side key is not in `.env` either: `bootstrap` creates it in your Flagsmith instance and stores
+it in a Docker volume.
 
-The stack is fully self-hosted: Postgres, **Flagsmith**, Toxiproxy, three demo services and Jetvo. A one-shot
+- Jetvo dashboard: http://localhost:7070 (sign in as `admin` with `JETVO_ADMIN_PASSWORD` from your `.env`)
+- Flagsmith dashboard: http://localhost:8000 (login: `FLAGSMITH_ADMIN_EMAIL` / `FLAGSMITH_ADMIN_PASSWORD` from your `.env`)
+- Alert inbox (local SMTP, Mailpit): http://localhost:8025. Point `JETVO_SMTP_*` at Gmail or Brevo to get real email.
+
+The stack is fully self-hosted: Postgres, **Flagsmith**, Toxiproxy, three demo services, Mailpit and Jetvo. A one-shot
 `bootstrap` container creates the org, project, environment, server-side key and the `payments_v2` flag (ON)
 through the Flagsmith Admin API.
+
+### Connect an independent application (Node.js / TypeScript)
+
+[`examples/shop-node`](examples/shop-node) is a ticket shop in a **different language, its own Compose project and its
+own data volume**. It joins Jetvo only through the [agent protocol](docs/PROTOCOL.md), using its own credential:
+
+```powershell
+cd examples/shop-node
+.\connect.ps1                   # creates an application credential for "shop-node", writes .env
+docker compose up -d --build    # http://localhost:7100: buy a ticket
+```
+
+It appears under **Applications** with its SDK, credential and real executed/blocked counters, and is probed by every
+watch tick alongside the Python services.
+
+### Onboard a company into its own workspace
+
+One Jetvo serves many companies. Each **workspace** has its own Flagsmith connection, kill-switch flags, applications,
+credentials, receipts (with its own hash chain), alert channels, members and audit log, and nothing crosses between
+them. The steps, all in the dashboard:
+
+1. **Create a workspace**: sign up (when `JETVO_ALLOW_SIGNUP=true`; the demo stack enables it) or ask the
+   Jetvo administrator, who creates it and sends an invite link.
+2. **Connect Flagsmith** (Settings): URL + admin API token → *Test* lists your real projects, environments
+   and features → pick one. The token is encrypted at rest; the browser only ever sees `set (…4986)`.
+3. **Declare the kill switches** (Flags): which flag protects which guarded operations. A flag that Flagsmith
+   doesn't have is refused.
+4. **Connect each application** (Applications → *Connect an application*): issue a credential for the service,
+   put it in the app's environment, and add the guard ([Python](#use-jetvo-in-your-own-app) or
+   [any language](docs/PROTOCOL.md)). The instance appears when it registers, and it's **not** VERIFIED until
+   Jetvo has probed its guard.
+5. **Add alert channels** (Alerts tab): email recipients and webhooks (Slack / Discord / generic), then
+   *Send a test*.
+6. **Invite the team** (Settings → Members): `viewer` reads; `operator` flips flags, runs checks and resyncs;
+   `admin` also manages credentials, Flagsmith, flags, channels and members; `owner` also grants the owner role
+   and can delete the workspace.
+
+`scripts/e2e_workspaces.py` performs all of this against the running stack through the public API. It moves the
+Node shop into a second workspace and then checks isolation, roles, live kill → VERIFIED, app down → UNKNOWN →
+recovery, email and webhook delivery, and a Jetvo restart, all **without generating a single order**
+(47/47 checks on 27 Nov 2026). See [docs/PRODUCTION.md](docs/PRODUCTION.md).
 
 ### The demo, step by step
 
 1. Wait about a minute so the background processor has picked up `payments_v2 = ON`. The guard registry shows 3 instances.
-2. Dashboard → **Activate kill switch + verify** (or `jetvo verify --kill --wait 6`).
+2. Dashboard → press and hold **Hold to activate kill switch** (or `jetvo verify --kill --wait 6`).
    Jetvo flips the flag OFF via the Flagsmith Admin API and sweeps every second.
    Payment API and Refund Worker turn VERIFIED; Background Processor is still **ALLOWED** → **FAILED**.
 3. Click **resync** on the Background Processor row. Jetvo re-probes → **VERIFIED**.
@@ -149,8 +226,13 @@ if refund.allows():                          # the exact decision dry-run probes
 
 - `TrackedFlagsmith` subclasses the official Flagsmith SDK and records when the environment document was last
   refreshed, so every guard answer carries `config_age_ms`.
-- `SafeFlagsmith` makes kill switches fail closed: unreachable or stale state means **OFF**.
-- Dry-run endpoints are protected by a shared `X-Jetvo-Token`.
+- `SafeFlagsmith` makes kill switches fail closed: unreachable or stale state means **OFF**. That is protection,
+  not proof; see [Protected is not the same as proven](#protected-is-not-the-same-as-proven).
+- Dry-run and probe endpoints only accept the **probe key** Jetvo issues to each instance at registration. The app
+  authenticates to Jetvo with its own **application credential** (`jetvo credentials create --service refund-worker`,
+  then `token=os.environ["JETVO_APP_TOKEN"]`). The bundled demo uses a shared `JETVO_TOKEN`.
+- Not Python? Implement [docs/PROTOCOL.md](docs/PROTOCOL.md) (four small HTTP endpoints). The Node.js / TypeScript
+  agent in [`examples/shop-node/jetvo-agent.ts`](examples/shop-node/jetvo-agent.ts) is a dependency-free reference.
 
 ### 2. Declare what must be verified (`jetvo.yaml`)
 
@@ -177,7 +259,9 @@ verify:
 ```bash
 pip install .
 jetvo serve -c jetvo.yaml                     # API + dashboard + guard registry on :7070
+export JETVO_ADMIN_TOKEN=...                  # automation token from .env (CLI and CI)
 jetvo guards                                  # list registered instances
+jetvo credentials create --service my-app     # per-application credential (shown once); also: list / rotate / revoke
 jetvo verify --kill --wait 20 --out r.json    # exit 0 VERIFIED / 1 FAILED / 2 UNKNOWN
 jetvo receipt r.json                          # integrity check
 ```
@@ -187,22 +271,80 @@ unless every registered guard is VERIFIED.
 
 ### API
 
+Every `/api/*` route except `/api/health`, `/api/live`, `/api/ready`, sign-in / sign-up / invite acceptance and `POST /api/registry`
+requires a signed-in user (dashboard session + `X-Jetvo-CSRF: 1` on changes) or
+`Authorization: Bearer $JETVO_ADMIN_TOKEN` (CLI / CI, install-wide). Workspace-scoped routes take
+`X-Jetvo-Workspace: <id>` (default: `default`) and check the caller's role there. Every change is written to that
+workspace's audit log.
+
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/registry` | guard registration / heartbeat (token) |
-| `GET /api/registry` | registered instances + heartbeat age |
-| `POST /api/verify` `{flag}` | one sweep → receipt |
+| `POST /api/registry` | registration / heartbeat (application credential; the credential decides the workspace); returns the instance's probe key |
+| `GET /api/registry` | registered instances, SDK, credential, heartbeat age |
+| `POST /api/verify` `{flag}` | one sweep → receipt (with real-traffic counters) |
 | `POST /api/verify` `{flag, kill: true, wait_ms}` | kill via Flagsmith, sweep until VERIFIED or timeout |
 | `POST /api/instances/{id}/resync` | ask an instance to refresh its Flagsmith environment now |
 | `GET /api/sweeps`, `/api/sweeps/{id}/receipt.json`, `/api/sweeps/{id}/check` | audit trail, receipt, integrity |
+| `GET /api/chain/check` | verify the workspace's whole hash chain (tampering, deletions, forks) |
+| `GET/POST /api/credentials`, `POST /api/credentials/{id}/rotate`, `DELETE /api/credentials/{id}` | application credentials (admin) |
+| `GET /api/overview` | the on-call view: verdicts, instances, traffic, incidents, each with its data source and collection time |
+| `GET/PATCH/DELETE /api/workspace`, `GET /api/workspaces`, `POST /api/workspaces` | workspace settings (watch cadence, cooldown), list, create |
+| `POST /api/workspace/flagsmith/test`, `PUT /api/workspace/flagsmith` | test / connect an existing Flagsmith (admin; token stored encrypted) |
+| `GET /api/workspace/flags`, `PUT/DELETE /api/workspace/flags/{name}` | kill-switch policies |
+| `PUT /api/workspace/channels`, `GET /api/notifications`, `POST /api/notifications/test` | alert channels, delivery log, test |
+| `GET /api/workspace/members`, `POST /api/workspace/invites`, `PATCH/DELETE /api/workspace/members/{uid}` | members and roles |
+| `GET /api/audit` | administrative audit log |
+| `GET /api/watch` | watch status, unmonitored gaps |
+| `GET /api/live` | liveness (process serving); for the reverse proxy and Docker |
+| `GET /api/ready` | `200` only on the replica holding the watch lease (always `200` without HA); for HA routing |
+| `GET /api/health` | for an external uptime monitor: `200 {"status":"ok"}` or `503 {"status":"not_ok"}` (database down or a watch stopped checking); nothing else is revealed |
+| `GET /api/health/details` | the reasons behind `/api/health` (automation token or Jetvo administrator only) |
+| `POST /api/auth/2fa/setup`, `/enable`, `/disable` | two-factor sign-in (TOTP); sign-in then takes `otp` |
+| `GET /api/metrics`, `GET /api/system` | Prometheus metrics and install status (automation token or Jetvo administrator only) |
+
+### Production deployment
+
+[`deploy/compose.prod.yml`](deploy/compose.prod.yml) runs Jetvo on an always-on server. It includes Caddy with automatic
+HTTPS, PostgreSQL for Jetvo's own store with versioned migrations, nightly `pg_dump` backups with a restore script,
+health checks with automatic restart, and a dead man's switch (`JETVO_HEARTBEAT_URL`). It was tested on this machine
+with `JETVO_DOMAIN=localhost`, including a database outage, a hard kill and a backup → delete → restore (27/27
+checks, `scripts/e2e_prod.py`). Add [`deploy/compose.ha.yml`](deploy/compose.ha.yml) for a hot-standby replica:
+killing the leader moved watching and the public URL to the standby in about 15–19 s, and the gap was recorded
+(11/11, `scripts/e2e_ha.py`). Users can turn on two-factor sign-in (TOTP) in Settings. None of this has yet run on a
+public VPS. The procedure and an honest list of what isn't built are in [docs/PRODUCTION.md](docs/PRODUCTION.md).
+
+No server? [`deploy/compose.laptop.yml`](deploy/compose.laptop.yml) runs the same stack on a laptop with
+Docker Desktop. Everything listens on `127.0.0.1` only, an HAProxy entry point is prepared for an HTTPS tunnel (PROXY
+protocol v2, trusted client addresses), and two-factor is required for sign-in through it. See
+[docs/SECURITY.md](docs/SECURITY.md).
+
+### Alerts
+
+Jetvo emails or calls a webhook (Slack, Discord or generic JSON) when it **observes** something, and never otherwise:
+FAILED or UNKNOWN while the switch is OFF, recovery to VERIFIED, a guard going silent or stale, Flagsmith unreadable,
+and a gap where Jetvo itself was not monitoring. The same event is not repeated within the cooldown. Every attempt,
+including "no channel configured", is listed under **Incidents**. Free SMTP options are listed in `.env.example`.
 
 ---
 
 ## Second capability: chaos drills
 
 The **Chaos drills** tab answers a related question: *does the kill switch still work when the network to
-Flagsmith is failing?* Jetvo generates traffic, injects a fault between each service and Flagsmith (Toxiproxy),
-flips the flag OFF, and measures the **real side effects** each service performs afterwards.
+Flagsmith is failing?* Jetvo injects a fault between each service and Flagsmith (Toxiproxy), flips the flag OFF,
+and measures the **real side effects of real requests** each service performs afterwards.
+
+**Jetvo never generates requests.** A drill measures whatever real traffic is already flowing. Each service counts
+both protected operations that ran and real requests the guard turned away, so a drill can tell "blocked" apart from
+"nobody asked":
+
+| After the propagation budget | Drill verdict |
+|---|---|
+| A protected operation still ran | **FAIL** |
+| Real requests arrived and the guard blocked them | **PASS** |
+| No real request arrived at all | **UNKNOWN** (silence is not evidence) |
+
+If no real protected request arrives within 90 s of arming, the drill stops and reports UNKNOWN instead of
+holding the flag ON. Exit codes: 0 pass, 1 fail, 2 unknown.
 
 | Scenario | Fault |
 |---|---|
@@ -215,6 +357,8 @@ With the buggy fail-open code, drills catch protected operations executing long 
 `SafeFlagsmith` they stop within the budget. Each drill writes JSON + HTML reports with a diagnosis and fix.
 
 ```bash
+# in one terminal: real requests to the services (your own client, a load test, or production traffic)
+# in another:
 docker compose exec jetvo jetvo drill -c /app/jetvo.docker.yaml --report-dir /reports
 ```
 
@@ -246,12 +390,17 @@ docker compose exec jetvo jetvo drill -c /app/jetvo.docker.yaml --report-dir /re
 |---|---|
 | `jetvo/agent.py` | **Guard SDK**: `JetvoAgent`, `Guard`, dry-run / refresh endpoints, registration heartbeat |
 | `jetvo/guard.py` | fail-safe Flagsmith evaluation with freshness (`TrackedFlagsmith`, `SafeFlagsmith`) |
-| `jetvo/verify.py` | **verification engine**: probes, classification, verdicts, sealed receipts |
-| `jetvo/store.py` | SQLite registry + audit trail |
+| `jetvo/verify.py` | **verification engine**: probes, classification, verdicts, sealed receipts, traffic counters |
+| `jetvo/watch.py` | 24/7 watch: change-only receipts, watch sessions and gap detection, alert triggers |
+| `jetvo/notify.py` | email (SMTP) and webhook alerts, delivery log |
+| `jetvo/auth.py` | operator sessions, automation token, application credentials, probe keys |
+| `jetvo/store.py` | SQLite registry, audit trail, credentials, sessions, audit log, deliveries, watch sessions |
 | `jetvo/engine.py` | chaos-drill engine |
 | `jetvo/flagsmith_admin.py` | Flagsmith Admin API client + bootstrap |
 | `jetvo/server.py`, `jetvo/cli.py` | API/dashboard server and CLI |
 | `demo/service.py` | one demo service, three roles |
+| `examples/shop-node/` | independent Node.js / TypeScript app + protocol implementation |
+| `docs/PROTOCOL.md`, `docs/PRODUCTION.md` | agent protocol; production deployment, built vs planned |
 | `dashboard/` | React + Vite dashboard built with [React Bits](https://reactbits.dev) components |
 | `action.yml` | reusable GitHub Action (drills) |
 
@@ -263,14 +412,59 @@ cd dashboard && npm install && npm run dev        # proxies /api to localhost:70
 ```
 
 Tests cover every classification rule (allow → FAILED, stale / unreachable / missing / fail-closed → UNKNOWN,
-"no guards" is never VERIFIED), receipt tamper detection, dry-run never invoking the handler, and an end-to-end
-FAILED → resync → VERIFIED → offline → UNKNOWN sequence.
+"no guards" is never VERIFIED), receipt tamper detection, dry-run never invoking the handler, an end-to-end
+FAILED → resync → VERIFIED → offline → UNKNOWN sequence, authentication on every admin route, the credential
+lifecycle, probe keys, alert triggers and delivery (webhook and SMTP), monitoring-gap detection across restarts,
+real-traffic counters, migration of older databases, workspace isolation (instances, receipts, hash chains),
+roles and invitations, encrypted secrets never reaching the browser, chain verification in sealing order,
+health under a database outage, and the PostgreSQL store (set `JETVO_TEST_DATABASE_URL` to run it against a real server).
+
+**What the tests use.** Unit tests replace Flagsmith, the guards and the mail server with in-process test doubles
+(`FakeAdmin`, `FakeFlags`, `FakeClient`, `FixedEval`, `FakeSMTP` in `tests/`), so classification rules can be checked deterministically. They live only in
+`tests/`, run only inside `pytest`, and never touch a running Jetvo, a database other than a temporary one, or any
+application. No synthetic business traffic is generated by the runtime, the demo stack or CI. The live acceptance
+scripts (`scripts/e2e_*.py`) send no orders, payments, refunds or captures either: they prove guard decisions with
+Jetvo's dry-run probes only.
+
+Live acceptance (stack running): `python scripts/e2e_workspaces.py` (two workspaces, the independent Node app) and,
+with the production profile up, `python scripts/e2e_prod.py`. Neither generates business traffic.
+
+## Limits, stated plainly
+
+- **Continuous watch.** `jetvo serve` probes every registered guard every 5 s and seals a receipt on every change,
+  plus a proof heartbeat every 5 minutes. Every container restarts automatically (`restart: unless-stopped`). It
+  monitors only while the Jetvo host is running. When Jetvo comes back after a crash, reboot or sleep, it measures
+  the unmonitored window, writes it into the first receipt of the new session and sends a `watch.gap` alert. A laptop
+  is a development host, not 24/7 infrastructure; see [docs/PRODUCTION.md](docs/PRODUCTION.md) for running on a server
+  with external uptime monitoring, and for what is not built.
+- **One leader watches every workspace.** A single Jetvo process does all the watching. For a hot standby, add
+  [`deploy/compose.ha.yml`](deploy/compose.ha.yml): a second replica takes over within about 15–19 s if the leader
+  dies, and the gap is recorded (tested: `scripts/e2e_ha.py`, 11/11). Both replicas share one server and one
+  PostgreSQL, so this survives a Jetvo crash, not the loss of the server. `/api/health` and the heartbeat must
+  still be watched from outside.
+- **No synthetic business traffic is generated.** Nothing is seeded and no business request is generated: not by
+  Jetvo, not by the demo, not by CI. Every order, refund and capture comes from an actual HTTP request, the watch
+  sends only dry-run probes (they execute nothing, create no records and change no counter), and drills measure only
+  real traffic. CI has no customers, so its drill reports UNKNOWN ("nothing to measure"), and the workflow checks
+  that it does; the kill switch is proven in CI by `jetvo verify` with dry-run probes. If anyone else sends
+  automated test requests, the protocol requires the `X-Jetvo-Origin: ci-fixture` label, and reports count them
+  separately, never as customer traffic. Requested flag state
+  comes live from the Flagsmith Admin API; observed state comes from each guard's live answer. A guard that reports no
+  counters shows "missing telemetry", never "zero traffic".
+- **Jetvo never receives business data.** It gets service identity, guard decisions, flag freshness, timings and
+  executed/blocked counters. Orders, customers and amounts stay in the application's own database.
+- **Demo payments are real requests, not real money.** The payment API and workers store every order, refund and
+  capture in SQLite from actual HTTP calls, and held jobs really stay held. No payment provider is called; nothing
+  is charged.
+- **Receipts are tamper-evident, not immutable.** See [above](#protected-is-not-the-same-as-proven) for what the
+  hash chain does and doesn't prove.
+- **Scope.** Only registered, instrumented guards are verified.
 
 ## Credits
 
 - [Flagsmith](https://github.com/Flagsmith/flagsmith), the open-source feature flag platform this is built on.
-- [React Bits](https://github.com/DavidHDev/react-bits) (MIT + Commons Clause) for the dashboard: Aurora, SplitText,
-  ShinyText, GradientText, SpotlightCard, StarBorder, CountUp and DecryptedText.
+- [React Bits](https://github.com/DavidHDev/react-bits) (MIT + Commons Clause) for the dashboard: SplitFlapText,
+  Radar, StatusMark, HoldButton, AnimatedContent, DecryptedText, SpotlightCard and CountUp.
 - [Toxiproxy](https://github.com/Shopify/toxiproxy) for fault injection.
 
 ## License
