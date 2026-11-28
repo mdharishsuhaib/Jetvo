@@ -77,3 +77,12 @@ def test_diagnosis_slow_polling():
     pol = FlagPolicy(protected_operations=["a"], max_propagation_ms=2000)
     finding, fix = Drill._diagnose({"local"}, "normal_toggle", pol, False)
     assert "2000 ms" in finding and "refresh_interval" in fix
+
+
+def test_drill_traffic_source_distinguishes_none_application_and_fixtures():
+    from jetvo.engine import traffic_source
+
+    assert traffic_source(0, 0) == "none"            # silence is not application traffic
+    assert traffic_source(5, 0) == "application"
+    assert traffic_source(0, 3) == "ci-fixture"
+    assert traffic_source(5, 3) == "ci-fixture"      # any labelled fixture makes the run a test, never customer evidence

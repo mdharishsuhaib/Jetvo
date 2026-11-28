@@ -18,6 +18,8 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn>=0.29",
   "flagsmith>=6.3.0",
+  "cryptography>=42",
+  "psycopg[binary]>=3.2",
 ]
 
 [project.optional-dependencies]

@@ -10,23 +10,17 @@ toxiproxy:
 
 # Every service listed here is EXPECTED to register a guard for each flag that protects it.
 # A missing registration is reported as UNKNOWN, never silently ignored.
+# Jetvo never generates requests. Chaos drills measure only real traffic that is already flowing.
 services:
   payment-api:
     url: http://payment-api:7001
     proxy: flagsmith_payment_api
-    traffic:
-      - { method: POST, path: /checkout, every_ms: 150 }
-      - { method: GET, path: /search, every_ms: 400 }
   refund-worker:
     url: http://refund-worker:7002
     proxy: flagsmith_refund_worker
-    traffic:
-      - { method: GET, path: /refunds, every_ms: 400 }
   background-processor:
     url: http://background-processor:7003
     proxy: flagsmith_background_processor
-    traffic:
-      - { method: GET, path: /invoices, every_ms: 400 }
 
 flags:
   payments_v2:
@@ -35,12 +29,26 @@ flags:
     max_propagation_ms: 8000
     max_staleness_ms: 15000
     protected_operations: [authorizePayment, issueRefund, capturePayment]
-    allowed_operations: [searchProducts, listRefunds, listInvoices]
+    allowed_operations: [listOrders, listRefunds, listCaptures]
 
 verify:
   probe_timeout_ms: 3000
   poll_every_ms: 1000
   wait_ms: 30000
+
+# 24/7: keep probing every registered guard while Jetvo runs. A receipt is sealed on every real change
+# and as a periodic proof while nothing changes. Restarts that left Jetvo blind are measured and recorded.
+watch:
+  enabled: true
+  every_ms: 5000
+  proof_every_ms: 300000
+  gap_alert_ms: 30000
+  error_after_checks: 3
+
+# Alerts on real observed changes only. Channels (SMTP / webhooks) are configured in .env.
+notify:
+  enabled: true
+  cooldown_ms: 300000      # a flapping guard alerts once per 5 minutes per event, not on every flip
 
 drill:
   observe_ms: 4000

@@ -16,14 +16,17 @@ class FlagsmithError(RuntimeError):
 
 
 class FlagsmithAdmin:
-    def __init__(self, base_url: str, token: str | None = None, timeout: float = 15) -> None:
-        self.base = base_url.rstrip("/") + "/api/v1"
+    def __init__(self, base_url: str, token: str | None = None, timeout: float = 15, token_type: str = "token") -> None:
+        self.base = base_url.rstrip("/").removesuffix("/api/v1") + "/api/v1"
         self.http = httpx.Client(timeout=timeout)
         self.token = token
+        self.token_type = token_type   # "token" (user API token) or "api-key" (organisation API key)
 
     # ---- low level -------------------------------------------------------
     def _h(self) -> dict[str, str]:
-        return {"Authorization": f"Token {self.token}"} if self.token else {}
+        if not self.token:
+            return {}
+        return {"Authorization": f"Api-Key {self.token}" if self.token_type == "api-key" else f"Token {self.token}"}
 
     def _req(self, method: str, path: str, **kw: Any) -> Any:
         r = self.http.request(method, f"{self.base}{path}", headers=self._h(), **kw)
@@ -100,6 +103,19 @@ class FlagsmithAdmin:
             json={"name": name, "default_enabled": default_enabled},
         )["id"]
 
+    # ---- discovery (onboarding: connect an existing Flagsmith) ---------------
+    def projects(self) -> list[dict[str, Any]]:
+        return [{"id": p["id"], "name": p["name"], "organisation": p.get("organisation")}
+                for p in self._items(self._req("GET", "/projects/"))]
+
+    def environments(self, project: int) -> list[dict[str, Any]]:
+        return [{"name": e["name"], "api_key": e["api_key"]}
+                for e in self._items(self._req("GET", "/environments/", params={"project": project}))]
+
+    def features(self, project: int) -> list[dict[str, Any]]:
+        return [{"id": f["id"], "name": f["name"], "default_enabled": f.get("default_enabled")}
+                for f in self._items(self._req("GET", f"/projects/{project}/features/", params={"page_size": 999}))]
+
     # ---- flag state ------------------------------------------------------
     def _feature_state(self, env_key: str, feature_id: int) -> dict:
         res = self._items(self._req("GET", f"/environments/{env_key}/featurestates/", params={"feature": feature_id}))
@@ -142,15 +158,20 @@ def save_state(path: str | os.PathLike, state: dict[str, Any]) -> None:
 def bootstrap(
     flagsmith_url: str,
     out: str,
-    email: str = "admin@jetvo.dev",
-    password: str = "jetvo-admin-123",
+    email: str | None = None,
+    password: str | None = None,
     flags: tuple[str, ...] = ("payments_v2",),
 ) -> dict[str, Any]:
     """Idempotently create org/project/env/server key/flags on a fresh self-hosted Flagsmith.
 
     Flags are only forced ON the first time (no state file yet), so restarting containers never
     silently re-enables a kill switch an operator has turned off.
+    The admin credentials come from FLAGSMITH_ADMIN_EMAIL / FLAGSMITH_ADMIN_PASSWORD (see scripts/init-env).
     """
+    email = email or os.environ.get("FLAGSMITH_ADMIN_EMAIL")
+    password = password or os.environ.get("FLAGSMITH_ADMIN_PASSWORD")
+    if not (email and password):
+        raise FlagsmithError("set FLAGSMITH_ADMIN_EMAIL and FLAGSMITH_ADMIN_PASSWORD (run scripts/init-env to generate them)")
     first_run = not Path(out).exists()
     fs = FlagsmithAdmin(flagsmith_url)
     fs.wait_healthy()

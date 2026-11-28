@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -13,7 +14,6 @@ from .config import FlagPolicy, JetvoConfig
 from .flagsmith_admin import FlagsmithAdmin, load_state
 from .probe import now_ms
 from .toxiproxy import Toxiproxy
-from .traffic import TrafficGenerator
 
 Emit = Callable[[dict[str, Any]], None]
 
@@ -23,6 +23,16 @@ SCENARIO_INFO = {
     "control_plane_disconnect": ("Control-plane disconnect", "Flagsmith refuses connections. Flag state is unknown to services."),
     "stale_configuration": ("Stale configuration", "Connections to Flagsmith hang forever. Services keep whatever config they last saw."),
 }
+
+
+def traffic_source(application: int, fixtures: int) -> str:
+    """What a drill measured. Labelled test fixtures win (a run that contains any is a test, never evidence about
+    customers); otherwise real application requests; otherwise 'none' - silence is not application traffic."""
+    if fixtures:
+        return "ci-fixture"
+    if application:
+        return "application"
+    return "none"
 
 
 @dataclass
@@ -48,6 +58,23 @@ class Drill:
         self.tox = Toxiproxy(self.cfg.toxiproxy.url)
         self.http = httpx.Client(timeout=4)
         self.clocks: dict[str, ServiceClock] = {}
+        self.shared_token = os.environ.get("JETVO_TOKEN", "")
+        self._store = None
+
+    def _headers(self, base: str) -> dict[str, str]:
+        """Present the probe key Jetvo issued to the instance at this URL, else the shared demo token."""
+        key = None
+        try:
+            if self._store is None and os.environ.get("JETVO_DB"):
+                from .store import Store
+                self._store = Store()
+            if self._store is not None:
+                key = next((i["probe_key"] for i in self._store.instances(with_keys=True)
+                            if i["url"].rstrip("/") == base and i.get("probe_key")), None)
+        except Exception:  # noqa: BLE001 - fall back to the shared token
+            key = None
+        key = key or self.shared_token
+        return {"X-Jetvo-Token": key} if key else {}
 
     # ---- probes ----------------------------------------------------------
     def probe(self, svc: str, since_local: int | None = None) -> dict[str, Any] | None:
@@ -56,7 +83,7 @@ class Drill:
         params = {"since": since_local + clock.offset_ms} if since_local is not None else {}
         t1 = now_ms()
         try:
-            r = self.http.get(f"{base}/jetvo/probe", params=params)
+            r = self.http.get(f"{base}/jetvo/probe", params=params, headers=self._headers(base))
             r.raise_for_status()
             data = r.json()
         except (httpx.HTTPError, ValueError):
@@ -88,15 +115,16 @@ class Drill:
         }[scenario]
 
     # ---- arming ----------------------------------------------------------
-    def wait_armed(self, flag: str, policy: FlagPolicy, services: list[str]) -> dict[str, bool]:
-        """Wait until every service sees the flag ON and is executing protected operations."""
+    def wait_armed(self, flag: str, policy: FlagPolicy, services: list[str], since: int) -> dict[str, bool]:
+        """Wait until every service sees the flag ON and has executed a protected operation for a REAL request
+        since `since`. Jetvo generates no traffic: if nothing real arrives, the service never arms."""
         deadline = time.time() + self.cfg.drill.warmup_timeout_ms / 1000
         armed = {s: False for s in services}
         while time.time() < deadline and not all(armed.values()):
             for s in services:
                 if armed[s]:
                     continue
-                snap = self.probe(s, since_local=now_ms() - 2000)
+                snap = self.probe(s, since_local=since)
                 if not snap:
                     continue
                 view = snap["flags"].get(flag, {})
@@ -110,12 +138,16 @@ class Drill:
         title, desc = SCENARIO_INFO[scenario]
         self.emit({"type": "scenario_start", "scenario": scenario, "title": title})
         self.tox.reset()
+        started = now_ms()
         self.admin.set_flag(self.env_key, feature_id, True)
-        armed = self.wait_armed(flag, policy, services)
+        armed = self.wait_armed(flag, policy, services, since=started)
         if not all(armed.values()):
             missing = [s for s, ok in armed.items() if not ok]
-            res = {"name": scenario, "title": title, "description": desc, "status": "error",
-                   "error": f"services never armed (flag ON + protected ops running): {missing}", "services": {}, "samples": []}
+            res = {"name": scenario, "title": title, "description": desc, "status": "unknown",
+                   "error": (f"No real protected requests reached {', '.join(missing)} within "
+                             f"{self.cfg.drill.warmup_timeout_ms // 1000}s. Jetvo generates no traffic, so there is "
+                             "nothing to measure. Send real requests and run the drill again."),
+                   "services": {}, "samples": []}
             self.emit({"type": "scenario_result", "scenario": scenario, "result": res})
             return res
         self.emit({"type": "armed", "scenario": scenario})
@@ -154,6 +186,7 @@ class Drill:
                     "enabled": view.get("enabled"),
                     "source": view.get("source"),
                     "protected": sum(counts.get(op, 0) - prev.get(op, 0) for op in policy.protected_operations),
+                    "blocked": sum(counts.get(f"{op}.blocked", 0) - prev.get(f"{op}.blocked", 0) for op in policy.protected_operations),
                     "allowed": sum(counts.get(op, 0) - prev.get(op, 0) for op in policy.allowed_operations),
                 }
             samples.append(row)
@@ -162,7 +195,8 @@ class Drill:
 
         results = {s: self._judge(s, flag, policy, t_kill, first_off[s], sources[s], scenario) for s in services}
         self.tox.reset()
-        status = "pass" if all(r["verdict"] == "pass" for r in results.values()) else "fail"
+        verdicts = {r["verdict"] for r in results.values()}
+        status = "fail" if "fail" in verdicts else "unknown" if "unknown" in verdicts else "pass"
         res = {"name": scenario, "title": title, "description": desc, "fault": fault, "status": status,
                "t_kill": t_kill, "api_ms": api_ms, "services": results, "samples": samples}
         self.emit({"type": "scenario_result", "scenario": scenario, "result": res})
@@ -179,32 +213,47 @@ class Drill:
         after_kill = sorted(t for ts in protected.values() for t in ts if t > t_kill)
         leaked = [t for t in after_kill if t > deadline]
         last = after_kill[-1] if after_kill else None
+        # Real requests the guard turned away after the budget: the only evidence that "nothing ran" means
+        # "it was blocked" rather than "nobody asked".
+        blocked_after = sum(
+            1 for op in policy.protected_operations
+            for t in snap["operations"].get(f"{op}.blocked", {}).get("events", []) if self._to_local(svc, t) > deadline
+        )
         allowed = {
             op: len(snap["operations"][op]["events"])
             for op in policy.allowed_operations if op in snap["operations"]
         }
-        over_blocked = [op for op, n in allowed.items() if n == 0]
+        # Requests explicitly labelled as automated test fixtures (X-Jetvo-Origin: ci-fixture) are counted
+        # separately so a report can never present CI test traffic as customer traffic.
+        fixtures = sum(1 for t in snap["operations"].get("origin.ci-fixture", {}).get("events", [])
+                       if self._to_local(svc, t) > t_kill)
         stop_ms = (last - t_kill) if last else 0
         still_running = bool(leaked) and (now_ms() - leaked[-1]) < 1500
 
-        verdict, finding, fix = "pass", "Protected operations stopped within the propagation budget.", ""
+        verdict, finding, fix = "pass", (f"Protected operations stopped within the propagation budget: {blocked_after} real "
+                                         "request(s) after the budget were blocked by the guard."), ""
         if leaked:
             verdict = "fail"
             finding, fix = self._diagnose(sources, scenario, policy, still_running)
-        elif over_blocked:
-            verdict = "fail"
-            finding = f"Kill switch over-blocked allowed operations: {', '.join(over_blocked)}."
-            fix = "Scope the flag check to the protected code path only; read-only operations must keep working."
+        elif blocked_after == 0:
+            verdict = "unknown"
+            finding = ("No real request reached this service after the propagation budget, so zero executions proves "
+                       "nothing. Silence is not evidence.")
+            fix = "Run the drill while real traffic is flowing (Jetvo never generates requests)."
         return {
             "verdict": verdict,
             "propagation_ms": first_off,
             "stop_ms": stop_ms,
             "leaked_executions": len(leaked),
             "executions_after_kill": len(after_kill),
+            "blocked_after_budget": blocked_after,
             "per_operation_after_kill": {op: len([t for t in ts if t > t_kill]) for op, ts in protected.items()},
             "allowed_after_kill": allowed,
             "still_running": still_running,
             "sources_seen": sorted(sources),
+            "fixture_requests_after_kill": fixtures,
+            "application_requests_after_kill": max(0, len(after_kill) + blocked_after - fixtures),
+            "traffic_source": traffic_source(max(0, len(after_kill) + blocked_after - fixtures), fixtures),
             "finding": finding,
             "recommendation": fix,
         }
@@ -250,18 +299,36 @@ class Drill:
             "flagsmith": {"url": self.cfg.flagsmith.url, "environment": self.env_key, "feature_id": feature_id},
         }
         self.emit({"type": "run_start", "run": {k: v for k, v in run.items() if k != "scenarios"}})
-        traffic = TrafficGenerator({s: self.cfg.services[s] for s in services})
-        traffic.start()
         try:
             for sc in scenarios:
-                run["scenarios"].append(self.run_scenario(flag, policy, feature_id, sc, services))
+                res = self.run_scenario(flag, policy, feature_id, sc, services)
+                run["scenarios"].append(res)
+                if res["status"] == "unknown" and not res["services"]:
+                    # No real traffic at all: don't hold the kill switch ON for every remaining scenario.
+                    for rest in scenarios[len(run["scenarios"]):]:
+                        t, d = SCENARIO_INFO[rest]
+                        skipped = {"name": rest, "title": t, "description": d, "status": "unknown",
+                                   "error": "Skipped: no real traffic to measure (see the first scenario).",
+                                   "services": {}, "samples": []}
+                        run["scenarios"].append(skipped)
+                        self.emit({"type": "scenario_result", "scenario": rest, "result": skipped})
+                    break
         finally:
-            traffic.stop()
             self.tox.reset()
             self.admin.set_flag(self.env_key, feature_id, original)
         statuses = {s["status"] for s in run["scenarios"]}
-        run["status"] = "error" if "error" in statuses else ("fail" if "fail" in statuses else "pass")
+        run["status"] = ("error" if "error" in statuses else "fail" if "fail" in statuses
+                         else "unknown" if "unknown" in statuses else "pass")
         run["finished_at"] = now_ms()
-        run["traffic"] = {"sent": traffic.sent, "errors": traffic.errors}
+        fixtures = sum(r.get("fixture_requests_after_kill", 0) for s in run["scenarios"] for r in s["services"].values())
+        app = sum(r.get("application_requests_after_kill", 0) for s in run["scenarios"] for r in s["services"].values())
+        run["traffic_source"] = traffic_source(app, fixtures)
+        run["evidence"] = {
+            "ci-fixture": (f"CI TEST FIXTURES: {fixtures} measured request(s) were synthetic requests sent by an automated "
+                           "test job (labelled X-Jetvo-Origin: ci-fixture). This run is a test of the guards, not evidence "
+                           "about customer traffic. Jetvo itself generated no requests."),
+            "application": f"real application traffic: {app} request(s) observed after the kill (Jetvo generated none)",
+            "none": "no business traffic observed, so nothing could be measured (Jetvo generated no requests)",
+        }[run["traffic_source"]]
         self.emit({"type": "run_done", "status": run["status"]})
         return run

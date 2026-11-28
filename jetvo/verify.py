@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import os
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -29,7 +30,7 @@ import httpx
 from .config import JetvoConfig
 from .flagsmith_admin import FlagsmithAdmin, load_state
 from .probe import now_ms
-from .store import Store
+from .store import DEFAULT_WS, Store
 
 VERIFIED, FAILED, UNKNOWN = "VERIFIED", "FAILED", "UNKNOWN"
 SCHEMA = "jetvo.receipt/v1"
@@ -61,6 +62,22 @@ def classify_guard(answer: dict[str, Any] | None, max_staleness_ms: int, instanc
     if observed is True:
         return UNKNOWN, f"guard denies, but it still reads the flag as ON (data {age_txt}); its state disagrees with Flagsmith"
     return VERIFIED, f"guard denies; fresh flag data shows OFF ({source} evaluation, data {age_txt})"
+
+
+# Two different questions, never merged:
+#   protection - is the operation blocked right now?           (fail-closed behaviour answers this)
+#   proof      - did the guard demonstrably receive the OFF?    (only VERIFIED answers this)
+PROVEN_OFF, BLOCKED_UNPROVEN, STILL_RUNS, NO_ANSWER = "proven-off", "blocked-unproven", "still-runs", "no-answer"
+
+
+def protection(status: str, decision: str | None) -> str:
+    if status == VERIFIED:
+        return PROVEN_OFF
+    if decision == "allow":
+        return STILL_RUNS
+    if decision == "deny":
+        return BLOCKED_UNPROVEN  # denied, but by fail-closed fallback or on data Jetvo can't accept as proof
+    return NO_ANSWER
 
 
 def overall(statuses: list[str], requested_enabled: bool | None) -> tuple[str, str]:
@@ -109,43 +126,75 @@ def check_receipt(receipt: dict[str, Any], key: str | None = None) -> dict[str, 
     return out
 
 
+def verify_chain(receipts: list[dict[str, Any]], key: str | None = None) -> dict[str, Any]:
+    """Check a workspace's receipt chain (receipts in sealing order).
+
+    tampered  a receipt whose content no longer matches its own sha256 (or HMAC)
+    dangling  a receipt pointing at a predecessor that does not exist (something was deleted)
+    forks     two receipts sealed on the same predecessor: each is intact, but the chain branched (two sweeps
+              sealed concurrently; prevented since schema v4, reported here rather than hidden)
+    Nothing is repaired: history is reported as it is.
+    """
+    by_sha = {r["integrity"]["sha256"]: r for r in receipts if r.get("integrity")}
+    tampered = [r["id"] for r in receipts if not check_receipt(r, key)["valid"]]
+    dangling = [r["id"] for r in receipts if r.get("previous_sha256") and r["previous_sha256"] not in by_sha]
+    children: dict[str | None, list[str]] = {}
+    for r in receipts:
+        children.setdefault(r.get("previous_sha256"), []).append(r["id"])
+    forks = [{"after": p, "receipts": ids} for p, ids in children.items() if len(ids) > 1]
+    head = receipts[-1]["integrity"]["sha256"] if receipts else None
+    reached, cur = 0, head
+    while cur and cur in by_sha and reached <= len(receipts):
+        reached += 1
+        cur = by_sha[cur].get("previous_sha256")
+    return {"checked": len(receipts), "tampered": tampered, "dangling": dangling, "forks": forks,
+            "reachable_from_head": reached, "head": head, "valid": not tampered and not dangling,
+            "linear": not forks and reached == len(receipts)}
+
+
 # ---- the verifier ---------------------------------------------------------
 class Verifier:
-    def __init__(self, cfg: JetvoConfig, store: Store, emit: Emit = lambda e: None) -> None:
-        self.cfg, self.store, self.emit = cfg, store, emit
+    workspace: str = DEFAULT_WS   # whose registry and whose hash chain this verifier works on
+
+    def __init__(self, cfg: JetvoConfig, store: Store, emit: Emit = lambda e: None, ws: str = DEFAULT_WS) -> None:
+        self.cfg, self.store, self.emit, self.workspace = cfg, store, emit, ws
         fc = cfg.flagsmith
         state: dict[str, Any] = {}
         if not (fc.token and fc.environment_key and fc.project):
             state = load_state(fc.state_file)
         self.env_key = fc.environment_key or state["environment_key"]
         self.project = fc.project or state["project"]
-        self.admin = FlagsmithAdmin(fc.url, token=fc.token or state["token"], timeout=5)
+        self.admin = FlagsmithAdmin(fc.url, token=fc.token or state["token"], timeout=5, token_type=fc.token_type)
         self.token = os.environ.get("JETVO_TOKEN", "")
         self.receipt_key = os.environ.get("JETVO_RECEIPT_KEY") or None
         self.http = httpx.Client(timeout=cfg.verify.probe_timeout_ms / 1000)
 
-    def _headers(self) -> dict[str, str]:
-        return {"X-Jetvo-Token": self.token} if self.token else {}
+    def _headers(self, t: dict[str, Any] | None = None) -> dict[str, str]:
+        key = (t or {}).get("probe_key") or self.token
+        return {"X-Jetvo-Token": key} if key else {}
 
     # targets = registered instances guarding this flag + expected services with no registration
     def targets(self, flag: str) -> list[dict[str, Any]]:
         policy = self.cfg.flags[flag]
         expected = policy.services or list(self.cfg.services)
-        regs = [i for i in self.store.instances() if any(g["flag"] == flag for g in i["guards"])]
+        regs = [i for i in self.store.instances(with_keys=True, ws=self.workspace) if any(g["flag"] == flag for g in i["guards"])]
         out = [{**i, "registered": True} for i in regs]
         for svc in expected:
             if not any(i["service"] == svc for i in regs):
-                out.append({"instance_id": None, "service": svc, "url": self.cfg.services[svc].url,
+                url = self.cfg.services[svc].url if svc in self.cfg.services else None
+                out.append({"instance_id": None, "service": svc, "url": url,
                             "guards": None, "registered": False, "last_seen": None})
         return out
 
     def _probe(self, t: dict[str, Any], flag: str) -> dict[str, Any]:
         nonce = uuid.uuid4().hex
+        if not t["url"]:   # expected by the workspace's policy, but it never told Jetvo where it runs
+            return {"nonce": nonce, "rtt_ms": 0.0, "error": None, "data": None}
         t0 = time.perf_counter()
         err, data = None, None
         try:
             r = self.http.post(f"{t['url'].rstrip('/')}/jetvo/guards/dry-run", json={"flag": flag, "nonce": nonce},
-                               headers=self._headers())
+                               headers=self._headers(t))
             if r.status_code != 200:
                 err = f"dry-run returned HTTP {r.status_code}"
             else:
@@ -179,19 +228,60 @@ class Verifier:
         for name in names:
             ans = None if err else answers.get(name)
             status, reason = classify_guard(ans, max_stale, err)
+            iid = t["instance_id"] or data.get("instance_id")
             rows.append({
-                "service": t["service"], "instance_id": t["instance_id"] or data.get("instance_id"),
+                "service": t["service"], "instance_id": iid,
                 "url": t["url"], "registered": t["registered"], "guard": name, "flag": flag,
                 "status": status, "reason": reason,
+                "protection": protection(status, (ans or {}).get("decision")),
                 "decision": (ans or {}).get("decision"), "observed_flag": (ans or {}).get("observed_flag"),
                 "source": (ans or {}).get("source"), "detail": (ans or {}).get("detail"),
                 "config_age_ms": (ans or {}).get("config_age_ms"), "eval_ms": (ans or {}).get("eval_ms"),
                 "probe_rtt_ms": res["rtt_ms"], "nonce": res["nonce"], "evaluated_at": data.get("evaluated_at"),
                 "heartbeat_age_ms": (now - t["last_seen"]) if t.get("last_seen") else None,
+                "sdk": t.get("sdk"),
+                "traffic": self._traffic(iid, name, (ans or {}).get("traffic"), now),
             })
         return rows
 
-    def sweep(self, flag: str, incident_id: str | None = None, note: str | None = None) -> dict[str, Any]:
+    # Real-traffic telemetry: cumulative counters reported by the guard, turned into "since the previous check".
+    # Shared across Verifier instances so manual sweeps and the watch see the same baseline.
+    _traffic_seen: dict[tuple[str, str], dict[str, int]] = {}
+    _traffic_lock = threading.Lock()
+
+    @classmethod
+    def _traffic(cls, iid: str | None, guard: str, rep: dict[str, Any] | None, now: int) -> dict[str, Any]:
+        if not isinstance(rep, dict) or "executed" not in rep:
+            return {"reported": False}
+        ex, bl, since = int(rep.get("executed", 0)), int(rep.get("blocked", 0)), rep.get("since")
+        out: dict[str, Any] = {"reported": True, "executed_total": ex, "blocked_total": bl, "counting_since": since,
+                               "collected_at": now, "executed_delta": None, "blocked_delta": None, "window_ms": None}
+        k = (iid or "?", guard)
+        with cls._traffic_lock:
+            prev = cls._traffic_seen.get(k)
+            if prev and prev["since"] == since and ex >= prev["executed"] and bl >= prev["blocked"]:
+                out.update(executed_delta=ex - prev["executed"], blocked_delta=bl - prev["blocked"],
+                           window_ms=now - prev["at"])
+            cls._traffic_seen[k] = {"executed": ex, "blocked": bl, "since": since, "at": now}
+        return out
+
+    @staticmethod
+    def traffic_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        rep = [r["traffic"] for r in rows if (r.get("traffic") or {}).get("reported")]
+        windowed = [t for t in rep if t["executed_delta"] is not None]
+        return {
+            "guards_reporting": len(rep), "guards_silent": len(rows) - len(rep),
+            "executed_since_last": sum(t["executed_delta"] for t in windowed) if windowed else None,
+            "blocked_since_last": sum(t["blocked_delta"] for t in windowed) if windowed else None,
+            "executed_total": sum(t["executed_total"] for t in rep), "blocked_total": sum(t["blocked_total"] for t in rep),
+            "note": ("counters of real requests reported by the guards themselves; Jetvo generates none"
+                     if rep else "no guard reported traffic counters: missing telemetry, not zero traffic"),
+        }
+
+    def sweep(self, flag: str, incident_id: str | None = None, note: str | None = None,
+              persist: bool = True) -> dict[str, Any]:
+        """Probe every target for `flag` right now. With persist=False the result is measured but not
+        sealed or stored (the 24/7 watch uses this, then records only changes and periodic proofs)."""
         if flag not in self.cfg.flags:
             raise KeyError(flag)
         policy = self.cfg.flags[flag]
@@ -209,10 +299,14 @@ class Verifier:
         now = now_ms()
         rows = [r for t, res in zip(targets, results) for r in self._rows(t, flag, res, policy.max_staleness_ms, now)]
         verdict, headline = overall([r["status"] for r in rows], requested.get("enabled"))
-        prev = self.store.sweeps(limit=1)
+        unproven = sum(r["protection"] == BLOCKED_UNPROVEN for r in rows)
+        if verdict == UNKNOWN and unproven:
+            headline += (f" {unproven} of them deny only by fail-closed fallback or on data too old to count: "
+                         "protected right now, but not proven to have received the kill switch.")
         receipt = {
             "schema": SCHEMA,
             "id": "vrf_" + time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6],
+            "workspace": self.workspace,
             "incident_id": incident_id, "note": note, "flag": flag,
             "created_at": created, "completed_at": now_ms(),
             "verdict": verdict, "headline": headline, "scope": SCOPE,
@@ -222,12 +316,24 @@ class Verifier:
             "summary": {"guards": len(rows), "instances": len(targets),
                         "verified": sum(r["status"] == VERIFIED for r in rows),
                         "failed": sum(r["status"] == FAILED for r in rows),
-                        "unknown": sum(r["status"] == UNKNOWN for r in rows)},
+                        "unknown": sum(r["status"] == UNKNOWN for r in rows),
+                        "blocked_unproven": unproven},
+            "traffic": self.traffic_summary(rows),
             "guards": rows,
             "risks": [f"{r['service']} / {r['guard']}: {r['status']} - {r['reason']}" for r in rows if r["status"] != VERIFIED],
         }
-        seal(receipt, prev[0]["sha256"] if prev else None, self.receipt_key)
-        self.store.save_sweep(receipt)
+        return self.record(receipt) if persist else receipt
+
+    # One chain for the whole process: the watch, manual sweeps and incidents all append to it.
+    _chain_lock = threading.Lock()
+
+    def record(self, receipt: dict[str, Any], note: str | None = None) -> dict[str, Any]:
+        """Seal a measured receipt onto the hash chain and store it."""
+        if note is not None:
+            receipt["note"] = note
+        with Verifier._chain_lock, self.store.sealing(self.workspace):
+            seal(receipt, self.store.chain_head(self.workspace), self.receipt_key)
+            self.store.save_sweep(receipt, ws=self.workspace)
         self.emit({"type": "sweep", "receipt": receipt})
         return receipt
 

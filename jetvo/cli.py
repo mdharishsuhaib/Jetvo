@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Optional
+import time
+from typing import Any, Optional
 
 import typer
 from rich.console import Console
@@ -13,7 +14,7 @@ from rich.table import Table
 
 app = typer.Typer(add_completion=False, help="Jetvo - prove your Flagsmith kill switches actually kill.")
 console = Console()
-COLOR = {"pass": "green", "fail": "red", "error": "yellow"}
+COLOR = {"pass": "green", "fail": "red", "unknown": "yellow", "error": "yellow"}
 
 
 @app.command()
@@ -69,7 +70,7 @@ def drill(
         else:
             _print_run(run)
             console.print(f"report: {hp}")
-        worst = max(worst, {"pass": 0, "fail": 1, "error": 2}[run["status"]])
+        worst = max(worst, {"pass": 0, "fail": 1, "unknown": 2, "error": 2}[run["status"]])
     raise typer.Exit(code=worst)
 
 
@@ -79,12 +80,15 @@ def _print_run(run: dict) -> None:
         t.add_column(col, overflow="fold")
     for sc in run["scenarios"]:
         if not sc["services"]:
-            t.add_row(sc["title"], "-", f"[{COLOR['error']}]ERROR[/]", "-", "-", sc.get("error", ""))
+            t.add_row(sc["title"], "-", f"[{COLOR[sc['status']]}]{sc['status'].upper()}[/]", "-", "-", sc.get("error", ""))
         for name, r in sc["services"].items():
             prop = "never" if r["propagation_ms"] is None else f"{r['propagation_ms']} ms"
             t.add_row(sc["title"], name, f"[{COLOR[r['verdict']]}]{r['verdict'].upper()}[/]", prop,
                       str(r["leaked_executions"]), r["finding"])
     console.print(t)
+    if run.get("evidence"):
+        style = "yellow" if run.get("traffic_source") == "ci-fixture" else "dim"
+        console.print(f"[{style}]evidence source: {run['evidence']}[/]")
 
 
 VCOLOR = {"VERIFIED": "green", "FAILED": "red", "UNKNOWN": "yellow"}
@@ -99,6 +103,8 @@ def verify(
     wait: Optional[float] = typer.Option(None, help="Keep re-sweeping up to N seconds until VERIFIED"),
     out: Optional[str] = typer.Option(None, help="Write the final JSON evidence receipt here"),
     json_out: bool = typer.Option(False, "--json", help="Print the receipt as JSON"),
+    admin_token: Optional[str] = typer.Option(None, envvar="JETVO_ADMIN_TOKEN", help="Jetvo automation token"),
+    workspace: str = typer.Option("default", "--workspace", "-w", envvar="JETVO_WORKSPACE", help="Workspace id"),
 ) -> None:
     """Actively verify a kill switch. Exit code: 0 VERIFIED, 1 FAILED, 2 UNKNOWN (or Jetvo unreachable)."""
     import httpx
@@ -106,7 +112,7 @@ def verify(
     base = server.rstrip("/")
     body = {"flag": flag, "kill": kill, "sync": True, "wait_ms": int(wait * 1000) if wait is not None else None}
     try:
-        with httpx.Client(timeout=(wait or 30) + 60) as h:
+        with httpx.Client(timeout=(wait or 30) + 60, headers=_auth(admin_token, workspace)) as h:
             r = h.post(f"{base}/api/verify", json=body)
             r.raise_for_status()
             data = r.json()
@@ -147,19 +153,158 @@ def _print_receipt(rc: dict) -> None:
     console.print(f"[dim]scope: registered, instrumented Jetvo guards only | sha256 {rc['integrity']['sha256'][:16]}...[/]")
 
 
-@app.command()
-def guards(server: str = typer.Option("http://localhost:7070")) -> None:
-    """List registered guard instances."""
+def _auth(admin_token: Optional[str], workspace: Optional[str] = None) -> dict:
+    h = {"Authorization": f"Bearer {admin_token}"} if admin_token else {}
+    if workspace:
+        h["X-Jetvo-Workspace"] = workspace
+    return h
+
+
+def _api(server: str, admin_token: Optional[str], method: str, path: str, workspace: Optional[str] = None, **kw) -> Any:
     import httpx
 
-    rows = httpx.get(f"{server.rstrip('/')}/api/registry", timeout=10).json()
+    r = httpx.request(method, f"{server.rstrip('/')}{path}", headers=_auth(admin_token, workspace), timeout=15, **kw)
+    if r.status_code == 401:
+        console.print("[red]401[/] Jetvo refused the request: set JETVO_ADMIN_TOKEN (see .env) or pass --admin-token")
+        raise typer.Exit(code=2)
+    if r.status_code >= 400:
+        console.print(f"[red]{r.status_code}[/] {r.text}")
+        raise typer.Exit(code=1)
+    return r.json()
+
+
+ADMIN = typer.Option(None, "--admin-token", envvar="JETVO_ADMIN_TOKEN", help="Jetvo automation token")
+SERVER = typer.Option("http://localhost:7070", "--server", help="Jetvo server")
+WS = typer.Option("default", "--workspace", "-w", envvar="JETVO_WORKSPACE", help="Workspace id")
+
+
+@app.command()
+def guards(server: str = SERVER, admin_token: Optional[str] = ADMIN, workspace: str = WS) -> None:
+    """List registered guard instances."""
+    rows = _api(server, admin_token, "GET", "/api/registry", workspace)
     t = Table(title="Jetvo guard registry")
-    for col in ("Service", "Instance", "URL", "Guards", "Heartbeat"):
+    for col in ("Service", "Instance", "URL", "SDK", "Guards", "Heartbeat"):
         t.add_column(col)
     for i in rows:
         hb = f"{i['heartbeat_age_ms'] / 1000:.0f}s ago" + (" [yellow](stale)[/]" if i["heartbeat_stale"] else "")
-        t.add_row(i["service"], i["instance_id"], i["url"], ", ".join(f"{g['name']}->{g['flag']}" for g in i["guards"]), hb)
+        sdk = (i.get("sdk") or {}).get("name", "-")
+        t.add_row(i["service"], i["instance_id"], i["url"], sdk, ", ".join(f"{g['name']}->{g['flag']}" for g in i["guards"]), hb)
     console.print(t)
+
+
+cred = typer.Typer(help="Application credentials: one per connected application, rotatable and revocable.")
+app.add_typer(cred, name="credentials")
+
+
+@cred.command("create")
+def cred_create(service: str = typer.Option(..., help="Service name the application registers as"),
+                label: str = typer.Option("", help="Human label, e.g. 'shop-node production'"),
+                server: str = SERVER, admin_token: Optional[str] = ADMIN, workspace: str = WS) -> None:
+    """Create a credential. The secret is printed once and never stored by Jetvo."""
+    c = _api(server, admin_token, "POST", "/api/credentials", workspace, json={"service": service, "label": label})
+    console.print(f"credential [bold]{c['id']}[/] for service [bold]{c['service']}[/] in workspace [bold]{c.get('workspace', workspace)}[/]")
+    console.print("JETVO_APP_TOKEN (shown once, store it in the application's secret store):")
+    print(c["token"])
+
+
+@cred.command("list")
+def cred_list(server: str = SERVER, admin_token: Optional[str] = ADMIN, workspace: str = WS) -> None:
+    rows = _api(server, admin_token, "GET", "/api/credentials", workspace)
+    t = Table(title="Jetvo application credentials")
+    for col in ("Id", "Service", "Label", "State", "Instances", "Last used"):
+        t.add_column(col)
+    for c in rows:
+        state = "active" if c["active"] else "revoked" if c["revoked_at"] else "expired"
+        used = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(c["last_used_at"] / 1000)) if c["last_used_at"] else "never"
+        t.add_row(c["id"], c["service"], c["label"], state, str(c["instances"]), used)
+    console.print(t)
+
+
+@cred.command("rotate")
+def cred_rotate(cid: str, grace: int = typer.Option(300, help="Seconds the old secret keeps working"),
+                server: str = SERVER, admin_token: Optional[str] = ADMIN, workspace: str = WS) -> None:
+    c = _api(server, admin_token, "POST", f"/api/credentials/{cid}/rotate", workspace, json={"grace_seconds": grace})
+    console.print(f"new credential [bold]{c['id']}[/] replaces {cid}; old secret valid for {grace}s more")
+    print(c["token"])
+
+
+@cred.command("revoke")
+def cred_revoke(cid: str, server: str = SERVER, admin_token: Optional[str] = ADMIN, workspace: str = WS) -> None:
+    _api(server, admin_token, "DELETE", f"/api/credentials/{cid}", workspace)
+    console.print(f"revoked {cid}: instances using it can no longer register or heartbeat")
+
+
+@app.command("reset-2fa")
+def reset_2fa(user: str = typer.Argument(..., help="Email or user name, e.g. admin"),
+              yes: bool = typer.Option(False, "--yes", help="Don't ask for confirmation")) -> None:
+    """Turn off two-factor for an account that lost its authenticator, and end all its sessions.
+
+    Works only with direct access to Jetvo's database (run it on the server, e.g.
+    `docker exec -it jetvo-laptop-jetvo-1 jetvo reset-2fa admin`). There is deliberately no HTTP route for this."""
+    from .store import Store
+
+    store = Store()
+    u = store.user_by_email(user.strip())
+    if not u:
+        console.print(f"[red]no such account: {user}[/]")
+        raise typer.Exit(1)
+    if not u.get("totp_enc"):
+        console.print(f"{u['email']}: two-factor is already off; nothing changed")
+        return
+    if not yes and not typer.confirm(f"Turn off two-factor for {u['email']} and sign it out everywhere?"):
+        raise typer.Exit(1)
+    store.set_totp(u["id"], None)
+    store.drop_user_sessions(u["id"])
+    store.audit(int(time.time() * 1000), "server console", "2fa.reset", u["id"], u["email"], "local")
+    console.print(f"two-factor is OFF for {u['email']}; all its sessions ended. Sign in at the local address and "
+                  "enrol again before using the public URL.")
+
+
+@app.command()
+def workspaces(server: str = SERVER, admin_token: Optional[str] = ADMIN) -> None:
+    """List workspaces you can access."""
+    rows = _api(server, admin_token, "GET", "/api/workspaces")
+    t = Table(title="Jetvo workspaces")
+    for col in ("Id", "Name", "Role"):
+        t.add_column(col)
+    for w in rows:
+        t.add_row(w["workspace"], w["name"], w["role"])
+    console.print(t)
+
+
+@app.command()
+def migrate() -> None:
+    """Apply pending database migrations (JETVO_DATABASE_URL or JETVO_DB) and print the schema version."""
+    from .store import Store
+
+    s = Store()
+    console.print(f"{s.db.describe()} schema version {s.schema_version()} (up to date)")
+
+
+@app.command("db-copy")
+def db_copy(source: str = typer.Option(..., help="SQLite file to copy from, e.g. reports/jetvo.db"),
+            target: str = typer.Option(..., envvar="JETVO_DATABASE_URL", help="postgresql://... to copy into")) -> None:
+    """Move an existing SQLite install to PostgreSQL: every row, every table, hash chains unchanged."""
+    from .store import SCOPED, Store
+
+    src, dst = Store(source), Store(url=target)
+    tables = list(SCOPED) + ["workspaces", "users", "memberships", "invites", "sessions", "watch_sessions"]
+    if any(dst.db.one(f"select count(*) n from {t}")["n"] for t in ("sweeps", "instances", "watch_sessions")):
+        console.print("[red]target already has data[/]: db-copy only fills an empty PostgreSQL database")
+        raise typer.Exit(code=1)
+    for t in tables:
+        rows = src.db.all(f"select * from {t}")
+        if not rows:
+            continue
+        cols = list(rows[0].keys())
+        ph = ",".join("?" * len(cols))
+        with dst.db as db:
+            for r in rows:
+                db.execute(f"insert into {t}({','.join(cols)}) values({ph}) on conflict do nothing", [r[c] for c in cols])
+        if t in ("audit_log", "notifications", "watch_sessions"):   # keep new ids after the copied ones
+            dst.db.execute(f"select setval(pg_get_serial_sequence('{t}','id'), (select max(id) from {t}))")
+        console.print(f"  {t}: {len(rows)} rows")
+    console.print(f"[green]copied[/] {source} -> {dst.db.describe()}")
 
 
 @app.command()
@@ -188,7 +333,9 @@ def serve(
     from .config import load_config
     from .server import create_app
 
-    uvicorn.run(create_app(load_config(config)), host=host, port=port, log_level="warning")
+    # proxy_headers=False: uvicorn must not rewrite the client address from X-Forwarded-For on its own. Jetvo
+    # believes forwarding headers only from JETVO_TRUSTED_PROXIES (server.peer_info).
+    uvicorn.run(create_app(load_config(config)), host=host, port=port, log_level="warning", proxy_headers=False)
 
 
 @app.command()

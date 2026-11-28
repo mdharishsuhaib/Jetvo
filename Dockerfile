@@ -16,3 +16,5 @@ COPY demo ./demo
 COPY --from=dashboard /dash/dist ./jetvo/static
 RUN pip install .
 COPY jetvo.docker.yaml jetvo.yaml ./
+# live sign-in check for operators (docker exec -it <jetvo> python /app/scripts/e2e_admin_2fa.py); prints no secrets
+COPY scripts/e2e_admin_2fa.py ./scripts/

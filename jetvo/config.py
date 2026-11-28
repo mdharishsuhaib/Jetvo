@@ -17,6 +17,7 @@ ScenarioName = Literal["normal_toggle", "network_delay", "control_plane_disconne
 class FlagsmithCfg(BaseModel):
     url: str = "http://localhost:8000"
     token: str | None = None
+    token_type: Literal["token", "api-key"] = "token"
     environment_key: str | None = None
     project: int | None = None
     state_file: str | None = None
@@ -26,16 +27,9 @@ class ToxiproxyCfg(BaseModel):
     url: str = "http://localhost:8474"
 
 
-class Traffic(BaseModel):
-    method: str = "GET"
-    path: str
-    every_ms: int = 150
-
-
 class ServiceCfg(BaseModel):
     url: str
     proxy: str | None = Field(None, description="Toxiproxy proxy between this service and Flagsmith")
-    traffic: list[Traffic] = []
 
 
 class FlagPolicy(BaseModel):
@@ -65,6 +59,22 @@ class VerifyCfg(BaseModel):
     wait_ms: int = 30000        # kill-and-verify: give up and report after this long
 
 
+class WatchCfg(BaseModel):
+    """24/7 enforcement watch: Jetvo keeps probing every guard for as long as it runs."""
+    enabled: bool = True
+    every_ms: int = 5000             # probe cadence
+    proof_every_ms: int = 300000     # while nothing changes, still seal a receipt this often
+    gap_alert_ms: int = 30000        # a restart that left Jetvo blind for longer than this is recorded + alerted
+    error_after_checks: int = 3      # consecutive failed Flagsmith reads before "watch.error" is raised
+
+
+class NotifyCfg(BaseModel):
+    """Which observed events raise an alert. Channels (SMTP, webhooks) come from environment variables."""
+    enabled: bool = True
+    events: list[str] | None = None  # default: all incident events
+    cooldown_ms: int = 60000         # the same event for the same flag/guard is not repeated within this window
+
+
 class JetvoConfig(BaseModel):
     version: int = 1
     flagsmith: FlagsmithCfg = FlagsmithCfg()
@@ -73,6 +83,8 @@ class JetvoConfig(BaseModel):
     flags: dict[str, FlagPolicy]
     drill: DrillCfg = DrillCfg()
     verify: VerifyCfg = VerifyCfg()
+    watch: WatchCfg = WatchCfg()
+    notify: NotifyCfg = NotifyCfg()
     scenarios: list[ScenarioName] = list(SCENARIOS)
 
 

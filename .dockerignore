@@ -5,3 +5,9 @@ reports
 .jetvo
 **/__pycache__
 .git
+.env
+.env.*
+**/*.db
+**/*.db-wal
+**/*.db-shm
+data

@@ -14,23 +14,17 @@ flagsmith:
 toxiproxy:
   url: http://localhost:8474
 
+# Jetvo never generates requests. Chaos drills measure only real traffic that is already flowing.
 services:
   payment-api:
     url: http://localhost:7001
     proxy: flagsmith_payment_api
-    traffic:
-      - { method: POST, path: /checkout, every_ms: 150 }
-      - { method: GET, path: /search, every_ms: 400 }
   refund-worker:
     url: http://localhost:7002
     proxy: flagsmith_refund_worker
-    traffic:
-      - { method: GET, path: /refunds, every_ms: 400 }
   background-processor:
     url: http://localhost:7003
     proxy: flagsmith_background_processor
-    traffic:
-      - { method: GET, path: /invoices, every_ms: 400 }
 
 flags:
   payments_v2:
@@ -39,12 +33,17 @@ flags:
     max_propagation_ms: 8000      # every protected op must stop within this budget
     max_staleness_ms: 15000       # guard evidence older than this is UNKNOWN, not VERIFIED
     protected_operations: [authorizePayment, issueRefund, capturePayment]
-    allowed_operations: [searchProducts, listRefunds, listInvoices]   # must keep working after the kill
+    allowed_operations: [listOrders, listRefunds, listCaptures]   # reported after the kill (should keep working)
 
 verify:
   probe_timeout_ms: 3000
   poll_every_ms: 1000
   wait_ms: 30000
+
+watch:                          # 24/7 enforcement watch (runs inside `jetvo serve`)
+  enabled: true
+  every_ms: 5000
+  proof_every_ms: 300000
 
 drill:
   observe_ms: 4000

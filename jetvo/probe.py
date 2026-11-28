@@ -85,13 +85,20 @@ class Probe:
                 "operations": ops,
             }
 
-    def fastapi_router(self):
-        from fastapi import APIRouter
+    def count(self, operation: str) -> int:
+        """Cumulative number of times `operation` was recorded since this process started."""
+        with self._lock:
+            return self._counts.get(operation, 0)
+
+    def fastapi_router(self, authorise=None):
+        from fastapi import APIRouter, Header, HTTPException
 
         router = APIRouter()
 
         @router.get("/jetvo/probe")
-        def probe(since: int | None = None) -> dict[str, Any]:
+        def probe(since: int | None = None, x_jetvo_token: str | None = Header(None)) -> dict[str, Any]:
+            if authorise is not None and not authorise(x_jetvo_token):
+                raise HTTPException(401, "bad Jetvo token")
             return self.snapshot(since)
 
         return router

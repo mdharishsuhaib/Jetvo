@@ -7,7 +7,8 @@ from jetvo.agent import JetvoAgent
 from jetvo.config import JetvoConfig
 from jetvo.guard import Decision
 from jetvo.store import Store
-from jetvo.verify import FAILED, UNKNOWN, VERIFIED, Verifier, check_receipt, classify_guard, overall, seal
+from jetvo.verify import (BLOCKED_UNPROVEN, FAILED, NO_ANSWER, PROVEN_OFF, STILL_RUNS, UNKNOWN, VERIFIED, Verifier,
+                          check_receipt, classify_guard, overall, protection, seal)
 
 FRESH = 1000
 LIMIT = 15000
@@ -55,6 +56,22 @@ def test_deny_while_reading_on_is_unknown():
 
 
 # ---- sweep verdict --------------------------------------------------------
+def test_protection_is_never_confused_with_proof():
+    """Fail-closed protection and proof of receipt are separate answers (the five-row table in the README)."""
+    cases = [
+        (ans(), VERIFIED, PROVEN_OFF),                                                   # fresh OFF, denies
+        (ans("allow", observed=True), FAILED, STILL_RUNS),                               # still allows
+        (ans(observed=None, source="fallback", detail="ConnectError"), UNKNOWN, BLOCKED_UNPROVEN),  # Flagsmith down
+        (ans(age=60_000, source="stale", observed=None), UNKNOWN, BLOCKED_UNPROVEN),    # cache too old
+    ]
+    for answer, status, prot in cases:
+        s, _ = classify_guard(answer, LIMIT)
+        assert s == status
+        assert protection(s, answer["decision"]) == prot
+    s, _ = classify_guard(None, LIMIT, "unreachable: ConnectError")                       # service down
+    assert (s, protection(s, None)) == (UNKNOWN, NO_ANSWER)
+
+
 def test_overall_rules():
     assert overall([VERIFIED, VERIFIED], False)[0] == VERIFIED
     assert overall([VERIFIED, FAILED, UNKNOWN], False)[0] == FAILED

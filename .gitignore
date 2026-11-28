@@ -7,4 +7,18 @@ dashboard/dist/
 jetvo/static/
 reports/
 .jetvo/
+.pytest_cache/
+
+# secrets and local data
 .env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+data/
+flagsmith.json
+
+.e2e-owner.json
+deploy/backups/

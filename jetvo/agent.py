@@ -18,6 +18,7 @@ inferring safety from the absence of events.
 
 from __future__ import annotations
 
+import hmac
 import os
 import socket
 import threading
@@ -28,6 +29,7 @@ from typing import Any, Callable, Protocol
 import httpx
 from pydantic import BaseModel
 
+from . import __version__
 from .guard import Decision
 from .probe import Probe, now_ms
 
@@ -60,6 +62,7 @@ class Guard:
             if self.allows():
                 self.agent.probe.record(self.name)
                 return fn(*args, **kwargs)
+            self.agent.probe.record(f"{self.name}.blocked")   # a real call reached the guard and was turned away
             if otherwise:
                 return otherwise(*args, **kwargs)
             raise GuardBlocked(self.name)
@@ -94,6 +97,7 @@ class JetvoAgent:
         self.probe = Probe(service)
         self.started_at = now_ms()
         self.registered = False
+        self.probe_key: str | None = None
 
     def guard(self, name: str, flag: str) -> Guard:
         g = self.guards[name] = Guard(self, name, flag)
@@ -112,6 +116,9 @@ class JetvoAgent:
                 "decision": "allow" if d.enabled else "deny",
                 "eval_ms": round((time.perf_counter() - t0) * 1000, 2),
                 **d.as_dict(),
+                # Cumulative counters of REAL requests since this process started. A probe never changes them.
+                "traffic": {"executed": self.probe.count(g.name), "blocked": self.probe.count(f"{g.name}.blocked"),
+                            "since": self.probe.started_at},
             })
         return {"instance_id": self.instance_id, "service": self.service, "nonce": nonce,
                 "evaluated_at": now_ms(), "started_at": self.started_at, "guards": results}
@@ -120,7 +127,7 @@ class JetvoAgent:
     def registration(self) -> dict[str, Any]:
         return {"instance_id": self.instance_id, "service": self.service, "url": self.self_url,
                 "guards": [{"name": g.name, "flag": g.flag} for g in self.guards.values()],
-                "started_at": self.started_at}
+                "started_at": self.started_at, "sdk": {"name": "jetvo-python", "version": __version__}}
 
     def _headers(self) -> dict[str, str]:
         return {"X-Jetvo-Token": self.token} if self.token else {}
@@ -131,7 +138,11 @@ class JetvoAgent:
             try:
                 r = client.post(f"{self.jetvo_url}/api/registry", json=self.registration(), headers=self._headers())
                 self.registered = r.status_code < 300
-            except httpx.HTTPError:
+                if self.registered:
+                    body = r.json()
+                    self.probe_key = body.get("probe_key") or self.probe_key
+                    self.heartbeat_seconds = max(1.0, body.get("heartbeat_ms", self.heartbeat_seconds * 1000) / 1000)
+            except (httpx.HTTPError, ValueError):
                 self.registered = False
             time.sleep(self.heartbeat_seconds)
 
@@ -141,13 +152,19 @@ class JetvoAgent:
 
     # ---- HTTP surface ----------------------------------------------------
     def _authorised(self, token: str | None) -> bool:
-        return not self.token or token == self.token
+        """Who may probe this instance: Jetvo, presenting the probe key it issued at registration, or (for the
+        bundled demo) the shared JETVO_TOKEN. An application credential (jva_...) only authenticates the app to
+        Jetvo, never Jetvo to the app. With no secret configured at all the surface is open (local dev only)."""
+        accepted = [k for k in (self.probe_key, self.token if not self.token.startswith("jva_") else "") if k]
+        if not accepted:
+            return not self.token
+        return bool(token) and any(hmac.compare_digest(token, k) for k in accepted)
 
     def fastapi_router(self):
         from fastapi import APIRouter, Header, HTTPException
 
         router = APIRouter()
-        router.include_router(self.probe.fastapi_router())
+        router.include_router(self.probe.fastapi_router(authorise=self._authorised))
 
         @router.post("/jetvo/guards/dry-run")
         def dry_run(body: DryRunRequest, x_jetvo_token: str | None = Header(None)) -> dict[str, Any]:
