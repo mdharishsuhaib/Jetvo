@@ -1,0 +1,18 @@
+{
+  "name": "lumen-tickets",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Independent Node.js / TypeScript shop verified by Jetvo through the agent protocol.",
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "start": "node server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "5.9"
+  }
+}

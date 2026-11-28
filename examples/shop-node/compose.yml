@@ -1,0 +1,38 @@
+# Lumen Tickets: an INDEPENDENT application. Its own Compose project, its own network, its own data volume.
+# It reaches Jetvo and Flagsmith over the network exactly like an app on another server would.
+#
+#   1. connect it (creates an application credential + writes .env):   ./connect.ps1   or   ./connect.sh
+#   2. docker compose up -d --build
+#   3. open http://localhost:7100 and buy a ticket
+name: lumen-tickets
+
+services:
+  shop:
+    build: .
+    restart: unless-stopped
+    environment:
+      PORT: "7100"
+      KILL_SWITCH: ${KILL_SWITCH:-payments_v2}
+      FLAGSMITH_URL: ${FLAGSMITH_URL:-http://host.docker.internal:8000/api/v1/}
+      FLAGSMITH_ENVIRONMENT_KEY: ${FLAGSMITH_ENVIRONMENT_KEY:?run connect.ps1 / connect.sh first}
+      FLAGSMITH_POLL_SECONDS: ${FLAGSMITH_POLL_SECONDS:-5}
+      JETVO_URL: ${JETVO_URL:-http://host.docker.internal:7070}
+      # the URL Jetvo uses to reach THIS app (here: the port published on the host)
+      JETVO_SELF_URL: ${JETVO_SELF_URL:-http://host.docker.internal:7100}
+      JETVO_SERVICE: ${JETVO_SERVICE:-shop-node}
+      JETVO_APP_TOKEN: ${JETVO_APP_TOKEN:?run connect.ps1 / connect.sh first}
+      DATA_DIR: /data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "7100:7100"
+    volumes:
+      - orders:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7100/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  orders:
