@@ -1,0 +1,34 @@
+# High availability overlay: a hot-standby Jetvo next to the primary, on the same PostgreSQL.
+#
+#   docker compose -f deploy/compose.prod.yml -f deploy/compose.ha.yml --env-file .env up -d --build
+#
+# Both replicas contend for one `watch` lease in PostgreSQL. The holder watches every workspace, sends alerts
+# and the heartbeat, and is the only one answering /api/ready with 200, so Caddy routes all traffic to it.
+# If it dies, the standby takes the lease once it expires (JETVO_LEASE_TTL_MS, default 15 s), reloads every
+# workspace from the database and starts watching; the gap is recorded on every chain and alerted. A cleanly
+# stopped leader hands over at once. Receipt sealing takes a PostgreSQL advisory lock: chains never fork.
+#
+# This protects against a Jetvo process / container failure. Both replicas still run on ONE server and ONE
+# database: for host failure, run the standby on a second server against a replicated or managed PostgreSQL.
+services:
+  jetvo:
+    environment:
+      JETVO_HA: "on"
+      JETVO_REPLICA: jetvo-a
+      JETVO_LEASE_TTL_MS: ${JETVO_LEASE_TTL_MS:-15000}
+
+  jetvo-standby:
+    extends: { file: compose.prod.yml, service: jetvo }
+    environment:
+      JETVO_HA: "on"
+      JETVO_REPLICA: jetvo-b
+      JETVO_LEASE_TTL_MS: ${JETVO_LEASE_TTL_MS:-15000}
+    depends_on:
+      jetvo-db:
+        condition: service_healthy
+
+  caddy:
+    environment:
+      JETVO_UPSTREAMS: "jetvo:7070 jetvo-standby:7070"
+      JETVO_HEALTH_URI: /api/ready
+      JETVO_HEALTH_EVERY: 2s

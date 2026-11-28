@@ -1,6 +1,6 @@
 # Runs the full Jetvo demo in CI: self-hosted Flagsmith + three guarded services + fault proxy.
-#   verify: kill the switch through Flagsmith and require VERIFIED from every registered guard.
-#   drill:  run the chaos drills.
+#   verify: kill the switch through Flagsmith and require VERIFIED from every registered guard (dry-run probes).
+#   drill:  with no real traffic in CI, the drill must report UNKNOWN. This workflow sends no business requests.
 # The services use the Jetvo guard here, so the build should pass. Set USE_JETVO_GUARD to "false"
 # to watch Jetvo fail the build on the buggy code.
 name: jetvo
@@ -29,27 +29,60 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install .
+      - name: Generate per-run credentials (masked in logs)
+        run: ./scripts/init-env.sh --github
       - name: Start self-hosted Flagsmith + demo services + Jetvo
         run: docker compose up -d --build --wait payment-api refund-worker background-processor toxiproxy jetvo
       - name: Wait for guard registration
         run: |
           for i in $(seq 1 30); do
-            n=$(curl -s localhost:7070/api/registry | python -c "import sys,json;print(len(json.load(sys.stdin)))" || echo 0)
+            n=$(curl -s -H "Authorization: Bearer $JETVO_ADMIN_TOKEN" localhost:7070/api/registry | python -c "import sys,json;print(len(json.load(sys.stdin)))" || echo 0)
             [ "$n" -ge 3 ] && break; sleep 2
           done
           jetvo guards
+      - name: Admin API refuses unauthenticated callers
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:7070/api/flags/payments_v2 -H 'content-type: application/json' -d '{"enabled":false}')
+          [ "$code" = "401" ] || { echo "expected 401, got $code"; exit 1; }
       - name: Kill switch + verify (exit 0 VERIFIED / 1 FAILED / 2 UNKNOWN)
-        run: jetvo verify --kill --wait 20 --out reports/receipt.json
+        run: |
+          mkdir -p reports
+          jetvo verify --kill --wait 20 --out reports/receipt.json
+      - name: Verification verdict in the job summary
+        if: always()
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+          p = pathlib.Path("reports/receipt.json")
+          if not p.exists():
+              print("## Jetvo verify: no receipt (Jetvo unreachable)"); raise SystemExit
+          r = json.loads(p.read_text())
+          print(f"## Jetvo verify: {r['verdict']}\n\n{r['headline']}\n")
+          print("| Service | Guard | Status | Protection | Reason |\n|---|---|---|---|---|")
+          for g in r["guards"]:
+              print(f"| {g['service']} | `{g['guard']}` | {g['status']} | {g.get('protection', '')} | {g['reason']} |")
+          print(f"\nsha-256 `{r['integrity']['sha256']}`")
+          PY
       - name: Re-enable flag for drills
-        run: curl -s -X POST localhost:7070/api/flags/payments_v2 -H 'content-type: application/json' -d '{"enabled":true}'
+        run: curl -s -X POST localhost:7070/api/flags/payments_v2 -H "Authorization: Bearer $JETVO_ADMIN_TOKEN" -H 'content-type: application/json' -d '{"enabled":true}'
       - name: Write host-side state file
         run: |
           mkdir -p .jetvo
           docker compose cp payment-api:/state/flagsmith.json .jetvo/flagsmith.json
-      - name: Drill payments_v2
+      # No request of any kind is generated here: not by Jetvo, not by this workflow. CI has no customers, so
+      # there is no real traffic, and the drill must say so (UNKNOWN), never pass or invent evidence.
+      # The kill switch itself is proven above by `jetvo verify` (dry-run probes: they execute nothing).
+      - name: Drill payments_v2 (no real traffic in CI -> must report UNKNOWN)
+        id: drill
+        continue-on-error: true
         uses: ./
         with:
           config: jetvo.yaml
+          scenarios: normal_toggle
+      - name: Drill refused to claim proof without real traffic
+        run: |
+          echo "drill status: ${{ steps.drill.outputs.status }}"
+          [ "${{ steps.drill.outputs.status }}" = "unknown" ] || { echo "expected UNKNOWN (no real traffic), got ${{ steps.drill.outputs.status }}"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: jetvo-receipt, path: reports/ }

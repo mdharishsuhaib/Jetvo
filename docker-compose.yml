@@ -1,15 +1,20 @@
 # Jetvo demo stack: self-hosted Flagsmith + fault-injection proxy + three guarded demo services + Jetvo.
 #   docker compose up -d --build
 #   open http://localhost:7070   (Jetvo dashboard)
-#   open http://localhost:8000   (Flagsmith dashboard, login: admin@jetvo.dev / jetvo-admin-123)
+#   open http://localhost:8000   (Flagsmith dashboard, login from your .env)
+#
+# Secrets come from .env, which you generate once per install (never committed):
+#   ./scripts/init-env.sh      (macOS / Linux / CI)
+#   .\scripts\init-env.ps1     (Windows)
 
 name: jetvo
 
 services:
   postgres:
     image: postgres:15-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_PASSWORD: password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/init-env first to generate .env}
       POSTGRES_DB: flagsmith
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -21,10 +26,11 @@ services:
 
   flagsmith:
     image: flagsmith/flagsmith:latest
+    restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://postgres:password@postgres:5432/flagsmith
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?run scripts/init-env first}@postgres:5432/flagsmith
       DJANGO_ALLOWED_HOSTS: "*"
-      DJANGO_SECRET_KEY: jetvo-local-demo-secret
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?run scripts/init-env first}
       ENVIRONMENT: production
       ALLOW_REGISTRATION_WITHOUT_INVITE: "true"
       ENABLE_ADMIN_ACCESS_USER_PASS: "true"
@@ -47,6 +53,7 @@ services:
   # so Jetvo can inject latency / outages per service.
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.9.0
+    restart: unless-stopped
     command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
     volumes:
       - ./infra/toxiproxy.json:/config/toxiproxy.json:ro
@@ -56,6 +63,9 @@ services:
   bootstrap:
     build: .
     command: ["jetvo", "bootstrap", "--flagsmith-url", "http://flagsmith:8000", "--out", "/state/flagsmith.json"]
+    environment:
+      FLAGSMITH_ADMIN_EMAIL: ${FLAGSMITH_ADMIN_EMAIL:?run scripts/init-env first}
+      FLAGSMITH_ADMIN_PASSWORD: ${FLAGSMITH_ADMIN_PASSWORD:?run scripts/init-env first}
     volumes:
       - state:/state
     depends_on:
@@ -64,16 +74,18 @@ services:
 
   payment-api:
     build: .
+    restart: unless-stopped
     command: ["uvicorn", "demo.service:app", "--host", "0.0.0.0", "--port", "7001"]
     environment: &svc_env
       ROLE: payment-api
       STATE_FILE: /state/flagsmith.json
+      DATA_DIR: /data
       FLAGSMITH_API_URL: http://toxiproxy:18001/api/v1/
       USE_JETVO_GUARD: ${USE_JETVO_GUARD:-false}
       JETVO_URL: http://jetvo:7070
       JETVO_SELF_URL: http://payment-api:7001
-      JETVO_TOKEN: ${JETVO_TOKEN:-jetvo-demo-token}
-    volumes: [state:/state]
+      JETVO_TOKEN: ${JETVO_TOKEN:?run scripts/init-env first}
+    volumes: [state:/state, servicedata:/data]
     ports: ["7001:7001"]
     depends_on: &svc_deps
       bootstrap:
@@ -83,6 +95,7 @@ services:
 
   refund-worker:
     build: .
+    restart: unless-stopped
     command: ["uvicorn", "demo.service:app", "--host", "0.0.0.0", "--port", "7002"]
     environment:
       <<: *svc_env
@@ -91,13 +104,14 @@ services:
       JETVO_SELF_URL: http://refund-worker:7002
       DEFAULT_POLL_SECONDS: "5"
       POLL_SECONDS: ${REFUND_POLL_SECONDS:-}
-    volumes: [state:/state]
+    volumes: [state:/state, servicedata:/data]
     ports: ["7002:7002"]
     depends_on: *svc_deps
 
   # The "forgotten" worker: local evaluation with the SDK's default 60 s polling.
   background-processor:
     build: .
+    restart: unless-stopped
     command: ["uvicorn", "demo.service:app", "--host", "0.0.0.0", "--port", "7003"]
     environment:
       <<: *svc_env
@@ -106,27 +120,68 @@ services:
       JETVO_SELF_URL: http://background-processor:7003
       DEFAULT_POLL_SECONDS: "60"
       POLL_SECONDS: ${PROCESSOR_POLL_SECONDS:-}
-    volumes: [state:/state]
+    volumes: [state:/state, servicedata:/data]
     ports: ["7003:7003"]
     depends_on: *svc_deps
 
   jetvo:
     build: .
+    restart: unless-stopped
     command: ["jetvo", "serve", "--config", "/app/jetvo.docker.yaml", "--host", "0.0.0.0", "--port", "7070"]
     environment:
       JETVO_STATE_FILE: /state/flagsmith.json
       JETVO_REPORTS_DIR: /reports
       JETVO_DB: /reports/jetvo.db
-      JETVO_TOKEN: ${JETVO_TOKEN:-jetvo-demo-token}
+      JETVO_TOKEN: ${JETVO_TOKEN:?run scripts/init-env first}
+      JETVO_ADMIN_PASSWORD: ${JETVO_ADMIN_PASSWORD:?run scripts/init-env first}
+      JETVO_ADMIN_TOKEN: ${JETVO_ADMIN_TOKEN:?run scripts/init-env first}
+      JETVO_SECRET_KEY: ${JETVO_SECRET_KEY:?run scripts/init-env first (adds JETVO_SECRET_KEY)}
+      JETVO_ALLOW_SIGNUP: ${JETVO_ALLOW_SIGNUP:-true}
+      JETVO_DATABASE_URL: ${JETVO_DATABASE_URL:-}
+      JETVO_HEARTBEAT_URL: ${JETVO_HEARTBEAT_URL:-}
+      JETVO_RECEIPT_KEY: ${JETVO_RECEIPT_KEY:-}
+      JETVO_COOKIE_SECURE: ${JETVO_COOKIE_SECURE:-}
+      JETVO_PUBLIC_URL: ${JETVO_PUBLIC_URL:-http://localhost:7070}
+      # Alerts. Defaults deliver to the bundled Mailpit inbox (http://localhost:8025); set these in .env
+      # to use Gmail / Brevo / any SMTP server, or a Slack / Discord / generic webhook.
+      JETVO_SMTP_HOST: ${JETVO_SMTP_HOST:-mailpit}
+      JETVO_SMTP_PORT: ${JETVO_SMTP_PORT:-}
+      JETVO_SMTP_SECURITY: ${JETVO_SMTP_SECURITY:-}
+      JETVO_SMTP_USER: ${JETVO_SMTP_USER:-}
+      JETVO_SMTP_PASSWORD: ${JETVO_SMTP_PASSWORD:-}
+      JETVO_ALERT_EMAIL_FROM: ${JETVO_ALERT_EMAIL_FROM:-jetvo@jetvo.local}
+      JETVO_ALERT_EMAIL_TO: ${JETVO_ALERT_EMAIL_TO:-oncall@jetvo.local}
+      JETVO_ALERT_WEBHOOK_URL: ${JETVO_ALERT_WEBHOOK_URL:-}
+    # Applications deployed elsewhere (other hosts, other compose projects) are reached by the URL they register;
+    # host.docker.internal lets Jetvo reach apps published on this machine's ports (Linux needs host-gateway).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - state:/state
       - ./reports:/reports
     ports:
       - "7070:7070"
+    healthcheck:
+      # /api/health returns 503 when the watch is not running or has stopped checking
+      test: ["CMD-SHELL", "python -c \"import json,urllib.request;assert json.load(urllib.request.urlopen('http://localhost:7070/api/health'))['status'] == 'ok'\""]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
     depends_on:
       bootstrap:
         condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+
+  # Local SMTP inbox for alerts (no account, no limits): http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "8025:8025"
 
 volumes:
   pgdata:
   state:
+  servicedata:

@@ -1,0 +1,33 @@
+# Jetvo production config. Workspaces (each with its own Flagsmith, flags, alert channels) are created from the
+# dashboard and stored in PostgreSQL; this file only sets install-wide defaults.
+#
+# The default workspace below has no services and no flags: on a production install every customer works in
+# their own workspace. (Its Flagsmith block is required by the schema; nothing is read from it while it has no flags.)
+version: 1
+
+flagsmith:
+  url: ${JETVO_DEFAULT_FLAGSMITH_URL:-http://unused.invalid}
+  token: ${JETVO_DEFAULT_FLAGSMITH_TOKEN:-unused}
+  environment_key: ${JETVO_DEFAULT_FLAGSMITH_ENV:-unused}
+  project: ${JETVO_DEFAULT_FLAGSMITH_PROJECT:-0}
+
+services: {}
+flags: {}
+scenarios: []
+
+verify:
+  probe_timeout_ms: 3000
+  heartbeat_stale_ms: 20000
+  poll_every_ms: 1000
+  wait_ms: 30000
+
+watch:
+  enabled: true
+  every_ms: 5000           # default cadence; each workspace can change its own in Settings
+  proof_every_ms: 300000
+  gap_alert_ms: 30000
+  error_after_checks: 3
+
+notify:
+  enabled: true
+  cooldown_ms: 300000

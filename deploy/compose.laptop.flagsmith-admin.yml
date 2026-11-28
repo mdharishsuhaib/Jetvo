@@ -1,0 +1,8 @@
+# Opt-in: Flagsmith's admin UI at http://127.0.0.1:8000 on this laptop only (never through Funnel).
+#   docker compose -f deploy/compose.laptop.yml -f deploy/compose.laptop.flagsmith-admin.yml --env-file .env up -d
+# Remove it again with a plain `docker compose -f deploy/compose.laptop.yml --env-file .env up -d`.
+# While it is on, any container on this machine (including the public proxy, if it were ever compromised) can
+# reach the Flagsmith sign-in page via the host. Flagsmith still requires its own password.
+services:
+  flagsmith:
+    ports: ["127.0.0.1:8000:8000"]

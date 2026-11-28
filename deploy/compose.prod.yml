@@ -1,0 +1,124 @@
+# Jetvo production profile: one always-on Linux server or VPS.
+#
+#   cp .env.example .env && ./scripts/init-env.sh     # then set JETVO_DOMAIN, ACME email, SMTP, heartbeat URL
+#   docker compose -f deploy/compose.prod.yml --env-file .env up -d --build
+#
+# What this adds over the demo stack (docker-compose.yml):
+#   * HTTPS: Caddy terminates TLS with automatic Let's Encrypt certificates for JETVO_DOMAIN (renewed itself).
+#     Only ports 80/443 are published. Jetvo, PostgreSQL and Flagsmith are reachable only on the internal network.
+#   * PostgreSQL for Jetvo's own store (registry, receipts, users, workspaces, audit), with versioned migrations
+#     applied on start. Separate from Flagsmith's database.
+#   * Nightly backups (pg_dump, 14 kept) to ./backups, restorable with scripts/restore.sh.
+#   * restart: unless-stopped everywhere + health checks; Docker restarts a dead or unhealthy process.
+#   * JETVO_HEARTBEAT_URL: a dead man's switch (healthchecks.io / Better Stack / Uptime Kuma push monitor) that
+#     alarms when Jetvo stops checking, including when the whole server is down.
+#
+# Flagsmith: customers connect their OWN Flagsmith per workspace from Settings. Set INCLUDE_FLAGSMITH-style
+# self-hosting by also running the demo compose file's flagsmith service if you want one on this host.
+name: jetvo-prod
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      JETVO_DOMAIN: ${JETVO_DOMAIN:?set JETVO_DOMAIN (DNS A record pointing at this server) in .env}
+      JETVO_UPSTREAMS: ${JETVO_UPSTREAMS:-jetvo:7070}
+      JETVO_HEALTH_URI: ${JETVO_HEALTH_URI:-/api/live}
+      JETVO_HEALTH_EVERY: ${JETVO_HEALTH_EVERY:-10s}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      jetvo:
+        condition: service_healthy
+
+  jetvo-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jetvo
+      POSTGRES_PASSWORD: ${JETVO_DB_PASSWORD:?run scripts/init-env first}
+      POSTGRES_DB: jetvo
+    volumes:
+      - jetvo_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jetvo -d jetvo"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  jetvo:
+    build: ..
+    restart: unless-stopped
+    command: ["jetvo", "serve", "--config", "/app/jetvo.prod.yaml", "--host", "0.0.0.0", "--port", "7070"]
+    environment:
+      JETVO_DATABASE_URL: postgresql://jetvo:${JETVO_DB_PASSWORD}@jetvo-db:5432/jetvo
+      JETVO_SECRET_KEY: ${JETVO_SECRET_KEY:?run scripts/init-env first}
+      JETVO_ADMIN_USER: ${JETVO_ADMIN_USER:-admin}
+      JETVO_ADMIN_PASSWORD: ${JETVO_ADMIN_PASSWORD:?run scripts/init-env first}
+      JETVO_ADMIN_TOKEN: ${JETVO_ADMIN_TOKEN:?run scripts/init-env first}
+      JETVO_TOKEN: ${JETVO_TOKEN:-}
+      JETVO_RECEIPT_KEY: ${JETVO_RECEIPT_KEY:-}
+      JETVO_COOKIE_SECURE: "true"
+      JETVO_PUBLIC_URL: https://${JETVO_DOMAIN}
+      JETVO_ALLOW_SIGNUP: ${JETVO_ALLOW_SIGNUP:-false}
+      JETVO_HEARTBEAT_URL: ${JETVO_HEARTBEAT_URL:-}
+      JETVO_HEARTBEAT_EVERY_S: ${JETVO_HEARTBEAT_EVERY_S:-60}
+      JETVO_REPORTS_DIR: /reports
+      JETVO_SMTP_HOST: ${JETVO_SMTP_HOST:-}
+      JETVO_SMTP_PORT: ${JETVO_SMTP_PORT:-}
+      JETVO_SMTP_SECURITY: ${JETVO_SMTP_SECURITY:-}
+      JETVO_SMTP_USER: ${JETVO_SMTP_USER:-}
+      JETVO_SMTP_PASSWORD: ${JETVO_SMTP_PASSWORD:-}
+      JETVO_ALERT_EMAIL_FROM: ${JETVO_ALERT_EMAIL_FROM:-}
+      JETVO_ALERT_EMAIL_TO: ${JETVO_ALERT_EMAIL_TO:-}
+      JETVO_ALERT_WEBHOOK_URL: ${JETVO_ALERT_WEBHOOK_URL:-}
+    volumes:
+      - ./jetvo.prod.yaml:/app/jetvo.prod.yaml:ro
+      - jetvo_reports:/reports
+    expose: ["7070"]
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:7070/api/live')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    depends_on:
+      jetvo-db:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  # Nightly logical backup of Jetvo's database; keeps the last 14. Copy ./backups off the server too.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${JETVO_DB_PASSWORD}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_EVERY_S: ${BACKUP_EVERY_S:-86400}
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/jetvo-$$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+          if pg_dump -h jetvo-db -U jetvo -d jetvo --no-owner | gzip > "$$f.tmp"; then mv "$$f.tmp" "$$f"; echo "backup ok $$f";
+          else rm -f "$$f.tmp"; echo "backup FAILED" >&2; fi
+          ls -1t /backups/jetvo-*.sql.gz 2>/dev/null | tail -n +$$((BACKUP_KEEP + 1)) | xargs -r rm -f
+          sleep "$$BACKUP_EVERY_S"
+        done
+    depends_on:
+      jetvo-db:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:
+  jetvo_pg:
+  jetvo_reports:

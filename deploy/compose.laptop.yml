@@ -1,0 +1,194 @@
+# Jetvo laptop hosting profile: this Windows laptop (Docker Desktop + WSL 2), no VPS, no domain.
+#
+#   docker compose -f deploy/compose.laptop.yml --env-file .env up -d      # start
+#   docker compose -f deploy/compose.laptop.yml --env-file .env stop       # stop (data kept)
+#
+# Differences from the VPS profile (deploy/compose.prod.yml, unchanged):
+#   * No Caddy. Public HTTPS, when enabled later, comes from a tunnel (Tailscale Funnel) that forwards to
+#     http://127.0.0.1:7070 on this machine. Until then Jetvo is reachable from this laptop only.
+#   * Published ports, all on 127.0.0.1 (loopback), so no other device on the Wi-Fi/LAN can reach them:
+#       7070  Jetvo, for administration on this laptop
+#       7081  HAProxy, the public entry point for Tailscale Funnel (PROXY protocol v2 required; Jetvo only)
+#     Flagsmith publishes nothing by default (admin UI: add deploy/compose.laptop.flagsmith-admin.yml, 127.0.0.1:8000).
+#     Neither PostgreSQL is published at all.
+#   * Flagsmith runs here, on the private Docker network. Jetvo workspaces connect to it as http://flagsmith:8000.
+#   * Memory limits keep the stack inside the 2.5 GB WSL cap (measured use: ~0.6 GB).
+#
+# Data: the existing volumes are reused by name, so the database, users, workspaces, credentials, registrations,
+# receipts and Flagsmith projects of the previous setup carry over. Stop the old containers first (they would
+# otherwise use the same volumes at the same time):
+#   docker compose -f deploy/compose.prod.yml --env-file .env stop
+#   docker stop jetvo-flagsmith-1 jetvo-postgres-1
+name: jetvo-laptop
+
+services:
+  jetvo-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jetvo
+      POSTGRES_PASSWORD: ${JETVO_DB_PASSWORD:?run scripts/init-env first}
+      POSTGRES_DB: jetvo
+    volumes: [jetvo_pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jetvo -d jetvo"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 256m
+
+  flagsmith-db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/init-env first}
+      POSTGRES_DB: flagsmith
+    volumes: [flagsmith_pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d flagsmith -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 256m
+
+  flagsmith:
+    image: flagsmith/flagsmith:latest
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@flagsmith-db:5432/flagsmith
+      DJANGO_ALLOWED_HOSTS: "*"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?run scripts/init-env first}
+      ENVIRONMENT: production
+      ALLOW_REGISTRATION_WITHOUT_INVITE: "false"     # existing accounts keep working; no open sign-up
+      ENABLE_ADMIN_ACCESS_USER_PASS: "true"
+      TASK_RUN_METHOD: SYNCHRONOUSLY
+      FLAGSMITH_DOMAIN: localhost:8000
+    # No published port by default. For the admin UI on this laptop add the override, which binds 127.0.0.1:8000:
+    #   docker compose -f deploy/compose.laptop.yml -f deploy/compose.laptop.flagsmith-admin.yml --env-file .env up -d
+    # and drop it again (plain `up -d`) when done, especially while Funnel is on.
+    depends_on:
+      flagsmith-db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+    mem_limit: 900m
+
+  jetvo:
+    image: jetvo-jetvo:latest                        # built from this repo; `--build` rebuilds it
+    build: ..
+    restart: unless-stopped
+    command: ["jetvo", "serve", "--config", "/app/jetvo.prod.yaml", "--host", "0.0.0.0", "--port", "7070"]
+    environment:
+      JETVO_DATABASE_URL: postgresql://jetvo:${JETVO_DB_PASSWORD}@jetvo-db:5432/jetvo
+      JETVO_SECRET_KEY: ${JETVO_SECRET_KEY:?run scripts/init-env first}
+      JETVO_ADMIN_USER: ${JETVO_ADMIN_USER:-admin}
+      JETVO_ADMIN_PASSWORD: ${JETVO_ADMIN_PASSWORD:?run scripts/init-env first}
+      JETVO_ADMIN_TOKEN: ${JETVO_ADMIN_TOKEN:?run scripts/init-env first}
+      JETVO_TOKEN: ${JETVO_TOKEN:-}
+      JETVO_RECEIPT_KEY: ${JETVO_RECEIPT_KEY:-}
+      JETVO_AUTH: "on"
+      # Local HTTP only until the tunnel exists. When Funnel is on, set JETVO_LAPTOP_PUBLIC_URL to its https://
+      # address and JETVO_LAPTOP_COOKIE_SECURE=true in .env, then `up -d` again.
+      JETVO_PUBLIC_URL: ${JETVO_LAPTOP_PUBLIC_URL:-http://127.0.0.1:7070}
+      JETVO_COOKIE_SECURE: ${JETVO_LAPTOP_COOKIE_SECURE:-false}
+      # Forwarding headers are believed only from the HAProxy container (fixed address on the edge network).
+      JETVO_TRUSTED_PROXIES: 10.77.70.10
+      # Sign-in through the public entry point (HAProxy) requires two-factor; local sign-in at 127.0.0.1:7070
+      # does not, so two-factor can be enrolled before the tunnel is opened.
+      JETVO_REQUIRE_2FA: ${JETVO_LAPTOP_REQUIRE_2FA:-proxied}
+      JETVO_ALLOW_SIGNUP: ${JETVO_ALLOW_SIGNUP:-false}
+      JETVO_HEARTBEAT_URL: ${JETVO_HEARTBEAT_URL:-}
+      JETVO_HEARTBEAT_EVERY_S: ${JETVO_HEARTBEAT_EVERY_S:-60}
+      JETVO_REPORTS_DIR: /reports
+      JETVO_SMTP_HOST: ${JETVO_SMTP_HOST:-}
+      JETVO_SMTP_PORT: ${JETVO_SMTP_PORT:-}
+      JETVO_SMTP_SECURITY: ${JETVO_SMTP_SECURITY:-}
+      JETVO_SMTP_USER: ${JETVO_SMTP_USER:-}
+      JETVO_SMTP_PASSWORD: ${JETVO_SMTP_PASSWORD:-}
+      JETVO_ALERT_EMAIL_FROM: ${JETVO_ALERT_EMAIL_FROM:-}
+      JETVO_ALERT_EMAIL_TO: ${JETVO_ALERT_EMAIL_TO:-}
+      JETVO_ALERT_WEBHOOK_URL: ${JETVO_ALERT_WEBHOOK_URL:-}
+    volumes:
+      - ./jetvo.prod.yaml:/app/jetvo.prod.yaml:ro
+      - jetvo_reports:/reports
+    ports: ["127.0.0.1:7070:7070"]                   # local administration on this laptop only
+    networks:
+      default: {}
+      edge: { ipv4_address: 10.77.70.20 }
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:7070/api/live')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    depends_on:
+      jetvo-db: { condition: service_healthy }
+    mem_limit: 384m
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  # Public entry point (Tailscale Funnel -> 127.0.0.1:7081). Requires PROXY protocol v2; forwards to Jetvo only.
+  # It sits on the `edge` network alone with Jetvo: Flagsmith and the databases are unreachable from it.
+  proxy:
+    image: haproxy:3.0-alpine
+    restart: unless-stopped
+    volumes: [./haproxy.laptop.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro]
+    ports: ["127.0.0.1:7081:7081"]
+    networks:
+      ingress: {}                                    # only so Docker can publish 127.0.0.1:7081
+      edge: { ipv4_address: 10.77.70.10 }
+    depends_on:
+      jetvo: { condition: service_healthy }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8405/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Nightly logical backup of Jetvo's database to deploy/backups (keeps 14). Restore: deploy/restore.ps1 -Laptop
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${JETVO_DB_PASSWORD}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_EVERY_S: ${BACKUP_EVERY_S:-86400}
+    volumes: [./backups:/backups]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/jetvo-$$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+          if pg_dump -h jetvo-db -U jetvo -d jetvo --no-owner | gzip > "$$f.tmp"; then mv "$$f.tmp" "$$f"; echo "backup ok $$f";
+          else rm -f "$$f.tmp"; echo "backup FAILED" >&2; fi
+          ls -1t /backups/jetvo-*.sql.gz 2>/dev/null | tail -n +$$((BACKUP_KEEP + 1)) | xargs -r rm -f
+          sleep "$$BACKUP_EVERY_S"
+        done
+    depends_on:
+      jetvo-db: { condition: service_healthy }
+    mem_limit: 64m
+
+networks:
+  default: {}
+  ingress: {}                                        # HAProxy alone: carries the published 127.0.0.1:7081
+  edge:                                              # HAProxy <-> Jetvo only
+    internal: true                                   # no default route: HAProxy reaches nothing but Jetvo
+    ipam:
+      config: [{ subnet: 10.77.70.0/24 }]
+
+volumes:
+  jetvo_pg: { external: true, name: jetvo-prod_jetvo_pg }
+  jetvo_reports: { external: true, name: jetvo-prod_jetvo_reports }
+  flagsmith_pg: { external: true, name: jetvo_pgdata }

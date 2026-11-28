@@ -23,7 +23,7 @@ inputs:
 
 outputs:
   status:
-    description: "pass | fail | error"
+    description: "pass | fail | unknown (no real traffic to measure) | error"
     value: ${{ steps.drill.outputs.status }}
 
 runs:
@@ -51,7 +51,7 @@ runs:
         jetvo "${args[@]}"
         code=$?
         set -e
-        case $code in 0) st=pass;; 1) st=fail;; *) st=error;; esac
+        case $code in 0) st=pass;; 1) st=fail;; 2) st=unknown;; *) st=error;; esac
         echo "status=$st" >> "$GITHUB_OUTPUT"
         {
           echo "## Jetvo kill-switch drill: ${st^^}"
@@ -60,6 +60,7 @@ runs:
         for f in sorted(pathlib.Path(sys.argv[1]).glob("jetvo-*.json")):
             run = json.loads(f.read_text())
             print(f"\n**{run['flag']}**: {run['status'].upper()}\n")
+            print(f"> Evidence source: {run.get('evidence', 'unknown')}\n")
             print("| Scenario | Service | Verdict | Flag seen OFF | Runs past budget | Finding |")
             print("|---|---|---|---|---|---|")
             for sc in run["scenarios"]:

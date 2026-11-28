@@ -1,0 +1,34 @@
+# HTTPS in front of Jetvo. Caddy obtains and renews a Let's Encrypt certificate for {$JETVO_DOMAIN} itself
+# (no ACME account email needed; to get expiry notices add a global block:  { email you@company.com } ).
+# For a local test without a public DNS name, set JETVO_DOMAIN=localhost: Caddy then uses its own local CA.
+
+{$JETVO_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# Prometheus scrapes /api/metrics with the automation token; it is never public without it.
+	# Single node: one upstream, liveness check. High availability (deploy/compose.ha.yml) sets two upstreams and
+	# checks /api/ready, which only the replica holding the watch lease answers with 200: traffic follows the leader.
+	reverse_proxy {$JETVO_UPSTREAMS:jetvo:7070} {
+		header_up X-Forwarded-Proto {scheme}
+		health_uri {$JETVO_HEALTH_URI:/api/live}
+		health_interval {$JETVO_HEALTH_EVERY:10s}
+		health_timeout 3s
+		lb_policy first
+		lb_try_duration 20s
+		lb_try_interval 500ms
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
