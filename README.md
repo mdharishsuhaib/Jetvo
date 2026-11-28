@@ -9,6 +9,44 @@ Runtime kill-switch verification for **self-hosted, open-source Flagsmith**.
 
 ---
 
+## Toggle Wars: Track 03, Build on Open Source Flagsmith
+
+> *Run Flagsmith yourself and build around it: an integration, a dashboard, a plugin or a starter template.*
+> *Build the thing you wished existed while you were setting it up, and package it so others can use it without asking you how.*
+> [Track 03 brief](https://www.wemakedevs.org/hackathons/flagsmith#tracks)
+
+Flipping a kill switch in Flagsmith is easy. What we wished existed was a way to **check that every service actually
+obeyed it**. Jetvo is that tool, and it ships with self-hosted Flagsmith in a single `docker compose up`.
+
+**What the judges look for in Track 03** ([judging](https://www.wemakedevs.org/hackathons/flagsmith#judging)):
+
+| Track 03 point | Where it is in Jetvo |
+|---|---|
+| **Self-hosted Flagsmith** | The official `flagsmith/flagsmith` image and Postgres run inside this repo's [`docker-compose.yml`](docker-compose.yml). A one-shot `bootstrap` container creates the org, project, environment, server-side key and the `payments_v2` flag through the Flagsmith Admin API. Nothing uses Flagsmith Cloud. |
+| **Integrations and plugins** | A Python guard SDK built on the official Flagsmith Python SDK ([`jetvo/guard.py`](jetvo/guard.py), [`jetvo/agent.py`](jetvo/agent.py)), a dependency-free Node.js / TypeScript agent ([`examples/shop-node`](examples/shop-node)), a reusable GitHub Action ([`action.yml`](action.yml)) and a Flagsmith Admin API client ([`jetvo/flagsmith_admin.py`](jetvo/flagsmith_admin.py)). |
+| **Developer tools** | The `jetvo` CLI (`verify`, `guards`, `receipt`, `drill`, `credentials`) with CI-friendly exit codes (0 VERIFIED / 1 FAILED / 2 UNKNOWN), a dashboard, tamper-evident evidence receipts and chaos drills. |
+| **Easy for others to reuse** | `git clone`, then `./scripts/init-env.sh`, then `docker compose up -d --build`. No secrets are committed, and [`docs/PROTOCOL.md`](docs/PROTOCOL.md) lets services in any language connect. The [CI workflow](.github/workflows/jetvo.yml) builds the whole stack from scratch on a fresh GitHub runner, kills the switch and fails unless every guard is VERIFIED. |
+
+**The scorecard used for every track:**
+
+| Criterion | How Jetvo answers it |
+|---|---|
+| **Use of Flagsmith:** is it core, and do the flags do real work? | Flagsmith is the source of truth for every decision: the kill switch, the requested state on each receipt, and every guard's evaluation. Without Flagsmith, Jetvo has nothing to verify. |
+| **Impact:** does it solve a real problem? | The dashboard shows OFF, but a worker on local evaluation can still run on a 60 s-old cache, a service can fall back to ON, and an offline service looks like "no more payments". Jetvo turns "we think it's off" into a receipt that proves which services obeyed. |
+| **Creativity:** is it new, or a familiar idea taken somewhere new? | Feature-flag tools show what a flag is *set to*. Jetvo checks whether each running service *enforces* it, using dry-run probes against the real decision path, and it never counts silence as proof. |
+| **Demo video:** does it show the problem, what was built, and how Flagsmith fits in? | The demo flips `payments_v2` OFF in the Flagsmith UI. It then shows FAILED (a stale cache), resync → VERIFIED, a stopped service → UNKNOWN, and a receipt integrity check. See [the demo, step by step](#the-demo-step-by-step). |
+
+**Hackathon requirements** ([rules](https://www.wemakedevs.org/hackathons/flagsmith/rules)): a public GitHub
+repository, a README with setup steps ([Quick start](#quick-start-5-minutes)) and how Flagsmith is used
+([How Flagsmith is used](#how-flagsmith-is-used)), and a short demo video of the working project.
+
+**Scope note.** Flagsmith [Experimentation](https://docs.flagsmith.com/experimentation) (A/B tests with metrics,
+warehouses and a Bayesian stats engine) is the hackathon's headline feature and the focus of Track 01. It is
+deliberately **not** used here. Jetvo is built on Flagsmith's core open-source feature flags and Admin API, which is
+what Track 03 asks for.
+
+---
+
 ## The problem
 
 During an incident you switch a kill switch OFF in Flagsmith. The dashboard says **OFF**.
@@ -364,11 +402,22 @@ docker compose exec jetvo jetvo drill -c /app/jetvo.docker.yaml --report-dir /re
 
 ## How Flagsmith is used
 
-- **Self-hosted Flagsmith** (official `flagsmith/flagsmith` image + Postgres) is the source of truth for every decision.
+Flagsmith is not a side integration here: every verdict starts from Flagsmith state.
+
+- **Self-hosted Flagsmith** (official `flagsmith/flagsmith` image + Postgres, from Flagsmith's own
+  [docker-compose quick start](https://github.com/Flagsmith/flagsmith#get-up-and-running-with-flagsmith-in-less-than-a-minute))
+  is the source of truth for every decision.
 - **Admin API**: bootstrap org/project/environment/server key/flag; read the *requested* state for receipts;
   activate the kill switch (`PATCH /api/v1/environments/{key}/featurestates/{id}/`).
 - **Flagsmith Python SDK** inside every guard: **remote evaluation** (Payment API) and **local evaluation with a
-  server-side key** (both workers). Jetvo measures environment-document age and can force `update_environment()`.
+  server-side key** (both workers). `TrackedFlagsmith` subclasses the official `Flagsmith` client to record when the
+  environment document was last refreshed. Jetvo uses that to measure each guard's data age, and can force
+  `update_environment()` (resync).
+- **The flag UI is unchanged.** Operators can flip the kill switch in the normal Flagsmith dashboard, and Jetvo
+  verifies the result. Jetvo's dashboard, CLI and CI can also flip it through the Admin API.
+- **Bring your own Flagsmith.** A workspace can connect to any existing Flagsmith instance
+  with a URL and an admin API token. Jetvo lists the real projects, environments and features, and refuses kill-switch
+  policies for flags Flagsmith doesn't have.
 - The server-side key never leaves the backend; the dashboard only talks to the Jetvo API.
 
 ## Architecture
@@ -462,7 +511,10 @@ with the production profile up, `python scripts/e2e_prod.py`. Neither generates 
 
 ## Credits
 
-- [Flagsmith](https://github.com/Flagsmith/flagsmith), the open-source feature flag platform this is built on.
+- [Flagsmith](https://github.com/Flagsmith/flagsmith) (BSD-3-Clause), the open-source feature flag platform this is
+  built on. Docs: [docs.flagsmith.com](https://docs.flagsmith.com). Help: the Flagsmith Discord.
+- Built for [Toggle Wars: The Flagsmith Experimentation Hackathon](https://www.wemakedevs.org/hackathons/flagsmith)
+  by WeMakeDevs, 26–29 Nov 2026, Track 03.
 - [React Bits](https://github.com/DavidHDev/react-bits) (MIT + Commons Clause) for the dashboard: SplitFlapText,
   Radar, StatusMark, HoldButton, AnimatedContent, DecryptedText, SpotlightCard and CountUp.
 - [Toxiproxy](https://github.com/Shopify/toxiproxy) for fault injection.
