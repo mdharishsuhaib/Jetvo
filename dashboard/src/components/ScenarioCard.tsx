@@ -3,7 +3,7 @@ import SpotlightCard from "./reactbits/SpotlightCard/SpotlightCard";
 import CountUp from "./reactbits/CountUp/CountUp";
 import Timeline from "./Timeline";
 
-const SPOT = { pass: "rgba(34,197,94,0.25)", fail: "rgba(239,68,68,0.3)", error: "rgba(245,158,11,0.25)", running: "rgba(167,139,250,0.25)" };
+const SPOT = { pass: "rgba(61,220,151,0.18)", fail: "rgba(255,90,54,0.22)", unknown: "rgba(245,184,61,0.18)", error: "rgba(245,184,61,0.18)", running: "rgba(232,236,233,0.12)" };
 
 export default function ScenarioCard({
   title, description, phase, fault, result, samples, services, budgetMs,
@@ -40,6 +40,10 @@ export default function ScenarioCard({
                 <div>
                   <span className="metric"><CountUp to={r.leaked_executions} duration={0.8} trigger="load" /></span>
                   <span className="muted">runs past budget</span>
+                </div>
+                <div>
+                  <span className="metric">{r.blocked_after_budget ?? "-"}</span>
+                  <span className="muted">real requests blocked</span>
                 </div>
                 <div>
                   <span className="metric metric-text">{r.sources_seen.join(", ") || "-"}</span>

@@ -1,11 +1,11 @@
-.aurora-container {
+.radar-container {
   position: relative;
   width: 100%;
   height: 100%;
   overflow: hidden;
 }
 
-.aurora-canvas {
+.radar-canvas {
   position: absolute;
   inset: 0;
   display: block;

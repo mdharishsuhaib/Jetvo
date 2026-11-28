@@ -1,0 +1,77 @@
+/* ==========================================================================
+   Probe map: the one dealt moment. Each sweep sends a packet down every wire;
+   a guard that answers sends a coloured packet back; an unreachable guard's
+   packet is lost on the wire and never returns.
+   ========================================================================== */
+.map { display: grid; grid-template-columns: 240px minmax(120px, 1fr) minmax(320px, 420px); align-items: stretch; }
+.map-src {
+  align-self: center; display: flex; flex-direction: column; gap: var(--s3);
+  padding: var(--s5); background: var(--ink-1); border: 1px solid var(--line); border-radius: var(--r3);
+}
+.src-flag { font-size: 15px; font-weight: 600; }
+.src-state { display: flex; justify-content: space-between; align-items: baseline; padding: var(--s3) 0; border-block: 1px solid var(--line); font-size: 13px; }
+.src-state strong { font-family: var(--f-mono); font-size: 22px; }
+.src-emitter { display: flex; flex-direction: column; align-items: stretch; gap: var(--s2); }
+/* React Bits Radar, tilted into 3D: the probe emitter */
+.emitter-scope { position: relative; height: 128px; border-radius: var(--r2); overflow: hidden; background: radial-gradient(ellipse at 50% 60%, #0f1412, #080a09 70%); border: 1px solid var(--line); }
+.emitter-scope.is-live { border-color: var(--line-2); }
+
+.map-wires { position: relative; height: var(--map-h); align-self: center; }
+.map-wires svg { position: absolute; inset: 0; overflow: visible; }
+.wire { fill: none; stroke: var(--line-2); stroke-width: 1.5; transition: stroke 600ms var(--ease) 700ms; }
+.wire--VERIFIED { stroke: rgba(61, 220, 151, .55); }
+.wire--FAILED { stroke: var(--failed); stroke-width: 2; }
+.wire--UNKNOWN { stroke: rgba(245, 184, 61, .6); stroke-dasharray: 3 5; }
+.wire--PENDING { stroke-dasharray: 2 6; }
+
+.packets { position: absolute; inset: 0; pointer-events: none; }
+.pk { position: absolute; left: 0; top: 0; width: 9px; height: 9px; border-radius: 50%; offset-rotate: 0deg; offset-distance: 0%; opacity: 0; }
+.pk-out { background: var(--probe); box-shadow: 0 0 0 3px rgba(232, 236, 233, .12); animation: pk-go 700ms cubic-bezier(.65, 0, .35, 1) calc(var(--i) * 70ms) both; }
+.pk-lost { animation-name: pk-lost; }
+.pk-back { animation: pk-go 600ms cubic-bezier(.65, 0, .35, 1) calc(var(--i) * 70ms + 760ms) both; }
+.pk--VERIFIED { background: var(--verified); }
+.pk--FAILED { background: var(--failed); width: 11px; height: 11px; }
+.pk-loop { background: var(--probe); width: 6px; height: 6px; animation: pk-go 1s linear calc(var(--i) * 140ms) infinite; }
+@keyframes pk-go { 0% { offset-distance: 0%; opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+/* silence made visible: the probe dies on the wire */
+@keyframes pk-lost {
+  0% { offset-distance: 0%; opacity: 0; } 8% { opacity: 1; }
+  70% { offset-distance: 78%; opacity: 1; transform: scale(1); }
+  100% { offset-distance: 82%; opacity: 0; transform: scale(2.6); background: var(--unknown); }
+}
+
+.map-guards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.guard {
+  position: relative; height: 150px; padding: var(--s3) var(--s4); display: flex; flex-direction: column; justify-content: space-between;
+  background: var(--ink-1); border: 1px solid var(--line); border-radius: var(--r3);
+  transition: border-color 400ms var(--ease) calc(var(--i) * 70ms + 700ms), background-color 400ms var(--ease) calc(var(--i) * 70ms + 700ms);
+}
+.guard::before { content: ""; position: absolute; left: -1px; top: 18px; bottom: 18px; width: 3px; border-radius: 2px; background: var(--line-2); }
+.guard--VERIFIED::before { background: var(--verified); }
+.guard--FAILED { border-color: rgba(255, 90, 54, .7); background: #1a1310; }
+.guard--FAILED::before { background: var(--failed); }
+.guard--UNKNOWN { border-style: dashed; border-color: rgba(245, 184, 61, .6); background: transparent; }
+.guard--UNKNOWN::before { background: var(--unknown); }
+.guard--empty { height: auto; color: var(--text-2); }
+.guard-top { display: flex; justify-content: space-between; gap: var(--s3); }
+.guard-svc { font-weight: 700; font-size: 15px; }
+.guard-name { font-size: 11px; }
+.guard-status { display: flex; align-items: center; gap: 6px; font: 700 11px var(--f-mono); letter-spacing: .1em; height: fit-content; animation: stamp-in 380ms var(--ease-enter) calc(var(--i) * 70ms + 700ms) both; }
+@keyframes stamp-in { from { opacity: 0; transform: scale(1.35); } to { opacity: 1; transform: none; } }
+.guard-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: var(--text-2); }
+.guard-traffic { font-size: 11px; color: var(--text-2); }
+.guard:has(.guard-fix) .guard-traffic { padding-right: 170px; }
+.guard-prot { font-size: 12px; color: var(--text-2); }
+.prot--proven-off { color: var(--verified); }
+.prot--blocked-unproven { color: var(--unknown); }
+.prot--still-runs { color: var(--failed); }
+.guard:has(.guard-fix) .guard-prot { padding-right: 170px; }
+.guard-fix { position: absolute; right: var(--s3); bottom: var(--s3); margin: 0; min-height: 30px; background: var(--ink-0); }
+.guard:has(.guard-fix) .guard-facts { padding-right: 170px; }
+.guard--FAILED .guard-fix { border-color: var(--failed); }
+
+@media (max-width: 980px) {
+  .map { grid-template-columns: 1fr; gap: var(--s4); }
+  .map-wires { display: none; }
+  .map-src { align-self: stretch; }
+}

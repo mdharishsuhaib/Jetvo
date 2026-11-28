@@ -1,6 +1,6 @@
 import type { Sample } from "../api";
 
-const COLORS = ["#a78bfa", "#38bdf8", "#f472b6", "#facc15"];
+const COLORS = ["#E8ECE9", "#7FB2FF", "#F5B83D", "#3DDC97"];
 
 /** Protected-operation executions per sample, per service, relative to the kill (t = 0). */
 export default function Timeline({ samples, services, budgetMs }: { samples: Sample[]; services: string[]; budgetMs: number }) {

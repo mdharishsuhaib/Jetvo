@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Jetvo</title>
+  <!-- J-Gate Key: a lockout plate with a J-shaped gate cut through it. The bar at the top is the ON stop; the
+       green lever sits locked in the OFF notch. The bottom edge is cut like a key: six depths (2,2,1,1,1,3) taken
+       from SHA-256("Jetvo · Don't just switch it off. Prove it's off.") = 669d5750..., Jetvo's own fingerprint. -->
+  <defs>
+    <mask id="jetvo-key">
+      <rect x="4" y="3" width="24" height="27" rx="5" fill="#fff"/>
+      <g fill="#000">
+        <rect x="9.2" y="28.3" width="1.6" height="2"/><rect x="11.6" y="28.3" width="1.6" height="2"/>
+        <rect x="14" y="28.75" width="1.6" height="2"/><rect x="16.4" y="28.75" width="1.6" height="2"/>
+        <rect x="18.8" y="28.75" width="1.6" height="2"/><rect x="21.2" y="27.85" width="1.6" height="3"/>
+      </g>
+    </mask>
+  </defs>
+  <rect width="32" height="32" rx="7" fill="#0a0c0b"/>
+  <rect x="4" y="3" width="24" height="27" rx="5" fill="#e8ece9" mask="url(#jetvo-key)"/>
+  <path d="M19.5 7V18.5a5.5 5.5 0 0 1-11 0V16" fill="none" stroke="#0a0c0b" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M15.5 7h8" stroke="#0a0c0b" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="8.5" cy="16" r="2.6" fill="#3ddc97"/>
+</svg>
