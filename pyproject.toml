@@ -33,3 +33,7 @@ include = ["jetvo*", "demo*"]
 
 [tool.setuptools.package-data]
 jetvo = ["static/**/*", "templates/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
