@@ -37,7 +37,7 @@ always-on server or VPS and watch it from somewhere else.
 
 ### Acceptance run 1: two isolated workspaces, live stack (27 Nov 2026)
 
-`scripts/e2e_workspaces.py`, **47 / 47 checks passed** (`e2e-results.json`). No business traffic was
+`scripts/e2e_workspaces.py`, **47 / 47 checks passed** ([`results/e2e-results.json`](results/e2e-results.json)). No business traffic was
 generated: no orders, payments or refunds. Guard decisions were proven with Jetvo's dry-run probes, which are
 control-plane checks and are never counted as traffic.
 
@@ -70,7 +70,7 @@ reported, not hidden: `valid: true, linear: false`. Migration v4 prevents new fo
 ### Acceptance run 2: the production profile (27 Nov 2026)
 
 `deploy/compose.prod.yml` with `JETVO_DOMAIN=localhost` (Caddy's local CA instead of Let's Encrypt; everything
-else is the real profile). Script: `scripts/e2e_prod.py`, **27 / 27 checks passed** (`e2e-prod-results.json`).
+else is the real profile). Script: `scripts/e2e_prod.py`, **27 / 27 checks passed** ([`results/e2e-prod-results.json`](results/e2e-prod-results.json)).
 
 - HTTPS through Caddy, `308` from HTTP, HSTS / CSP / X-Frame-Options / nosniff set. `/api/metrics` returns
   `401` without the token.

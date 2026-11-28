@@ -13,7 +13,7 @@ It NEVER creates orders, payments or any other business activity. Guard decision
 dry-run probes (control plane). Real traffic counters are reported exactly as the app's guards report them.
 
 Usage (from the jetvo folder, stack running):  .venv\\Scripts\\python scripts\\e2e_workspaces.py
-Writes e2e-results.json next to this repo's README.
+Writes docs/results/e2e-results.json.
 """
 
 from __future__ import annotations
@@ -315,8 +315,8 @@ def finish(ws: str | None = None) -> int:
     ok = sum(r["pass"] for r in results)
     out = {"ran_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "workspace": ws, "passed": ok, "total": len(results),
            "business_traffic_generated": 0, "checks": results}
-    (ROOT / "e2e-results.json").write_text(json.dumps(out, indent=2, default=str))
-    log(f"{ok}/{len(results)} checks passed -> e2e-results.json")
+    (ROOT / "docs" / "results" / "e2e-results.json").write_text(json.dumps(out, indent=2, default=str))
+    log(f"{ok}/{len(results)} checks passed -> docs/results/e2e-results.json")
     return 0 if ok == len(results) else 1
 
 

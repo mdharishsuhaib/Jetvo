@@ -185,10 +185,10 @@ def main() -> int:
 
     s.delete("/api/workspace")              # leave the install as we found it
     ok = sum(x["pass"] for x in results)
-    (ROOT / "e2e-prod-results.json").write_text(json.dumps(
+    (ROOT / "docs" / "results" / "e2e-prod-results.json").write_text(json.dumps(
         {"ran_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "profile": "deploy/compose.prod.yml, JETVO_DOMAIN=localhost",
          "passed": ok, "total": len(results), "business_traffic_generated": 0, "checks": results}, indent=2, default=str))
-    log(f"{ok}/{len(results)} checks passed -> e2e-prod-results.json")
+    log(f"{ok}/{len(results)} checks passed -> docs/results/e2e-prod-results.json")
     return 0 if ok == len(results) else 1
 
 
