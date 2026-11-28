@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, type Receipt } from "../api";
 import { onOff } from "./ui";
-import AnimatedContent from "./reactbits/AnimatedContent/AnimatedContent";
+import EchoText from "./reactbits/EchoText/EchoText";
 import DecryptedText from "./reactbits/DecryptedText/DecryptedText";
+
+const STAMP: Record<string, string> = { VERIFIED: "#127a4b", FAILED: "#c2391b", UNKNOWN: "#9a6a00" };
 
 /** The evidence receipt, printed. The paper feeds out once per new receipt. */
 export default function ReceiptPaper({ receipt }: { receipt: Receipt | null }) {
@@ -24,19 +26,20 @@ export default function ReceiptPaper({ receipt }: { receipt: Receipt | null }) {
   return (
     <div className="slot">
       <div className="slot-mouth" />
-      {/* React Bits AnimatedContent: the paper feeds out of the slot (wipe down) once per new receipt. */}
-      <AnimatedContent key={receipt.id} trigger="mount" wipe="down" distance={18} duration={0.7} ease="power2.out" initialOpacity={1}>
-      <article className="paper" aria-label={`Evidence receipt ${receipt.id}`}>
+      {/* The paper feeds out of the slot once per new receipt (CSS clip-path wipe, see .paper--feed). */}
+      <article key={receipt.id} className="paper paper--feed" aria-label={`Evidence receipt ${receipt.id}`}>
         <header className="paper-head">
           <div className="paper-brand">JETVO · EVIDENCE RECEIPT</div>
           <div>{receipt.id}</div>
           <div>{t.toLocaleDateString()} {t.toLocaleTimeString()}</div>
         </header>
 
-        {/* React Bits AnimatedContent: the stamp lands after the paper has fed out. */}
-        <AnimatedContent trigger="mount" distance={0} scale={1.7} initialOpacity={0} duration={0.32} delay={0.75} ease="power4.in" rotate={-14}>
-          <div className={`stamp stamp--${receipt.verdict}`}>{receipt.verdict}</div>
-        </AnimatedContent>
+        {/* React Bits EchoText: ghost copies of the verdict collapse into one stamped word. */}
+        <div className={`stamp stamp--${receipt.verdict}`}>
+          <EchoText key={receipt.id} text={receipt.verdict} mode="entrance" trail="auto" direction="diagonal" echoes={8}
+            offset={14} lag={0.18} blur={2} fade={0.6} duration={1100} ease="snappy" clickBurst={false}
+            tint={STAMP[receipt.verdict] ?? "#e8ece9"} fontSize="inherit" fontWeight="inherit" color="currentColor" />
+        </div>
 
         <dl className="paper-kv">
           <div><dt>flag</dt><dd>{receipt.flag}</dd></div>
@@ -81,7 +84,6 @@ export default function ReceiptPaper({ receipt }: { receipt: Receipt | null }) {
           </button>
         </div>
       </article>
-      </AnimatedContent>
     </div>
   );
 }

@@ -1,9 +1,20 @@
 import type { ScenarioResult, Sample } from "../api";
-import SpotlightCard from "./reactbits/SpotlightCard/SpotlightCard";
-import CountUp from "./reactbits/CountUp/CountUp";
+import BorderGlow from "./reactbits/BorderGlow/BorderGlow";
+import Counter from "./reactbits/Counter/Counter";
 import Timeline from "./Timeline";
 
-const SPOT = { pass: "rgba(61,220,151,0.18)", fail: "rgba(255,90,54,0.22)", unknown: "rgba(245,184,61,0.18)", error: "rgba(245,184,61,0.18)", running: "rgba(232,236,233,0.12)" };
+// Jetvo palette only: green = proven, red = failed, amber = unknown, white = running.
+const GLOW: Record<string, { hsl: string; colors: string[] }> = {
+  pass: { hsl: "154 70 55", colors: ["#3ddc97", "#1f8f5f", "#e8ece9"] },
+  fail: { hsl: "12 100 61", colors: ["#ff5a36", "#a8321c", "#e8ece9"] },
+  unknown: { hsl: "40 90 60", colors: ["#f5b83d", "#a87a1f", "#e8ece9"] },
+  error: { hsl: "40 90 60", colors: ["#f5b83d", "#a87a1f", "#e8ece9"] },
+  running: { hsl: "150 8 90", colors: ["#e8ece9", "#3ddc97", "#6e7873"] },
+  pending: { hsl: "150 8 60", colors: ["#6e7873", "#2a302d", "#e8ece9"] },
+};
+
+/** React Bits Counter: an odometer whose digits roll to the measured value. */
+const Num = ({ v }: { v: number }) => <Counter value={v} duration={0.8} fontSize="inherit" fontWeight="inherit" textColor="inherit" tabular />;
 
 export default function ScenarioCard({
   title, description, phase, fault, result, samples, services, budgetMs,
@@ -12,8 +23,10 @@ export default function ScenarioCard({
   result: ScenarioResult | null; samples: Sample[]; services: string[]; budgetMs: number;
 }) {
   const status = result?.status ?? (phase ? "running" : "pending");
+  const g = GLOW[status] ?? GLOW.pending;
   return (
-    <SpotlightCard className="scenario" spotlightColor={SPOT[status as keyof typeof SPOT] ?? "rgba(255,255,255,0.1)"}>
+    <BorderGlow className="scenario" glowColor={g.hsl} colors={g.colors} backgroundColor="#111412" borderRadius={14}
+      glowRadius={34} glowIntensity={status === "running" ? 1.2 : 0.9} animated={status === "running"} fillOpacity={0.25}>
       <div className="scenario-head">
         <div>
           <h3>{title}</h3>
@@ -34,11 +47,11 @@ export default function ScenarioCard({
               </div>
               <div className="metrics">
                 <div>
-                  <span className="metric">{r.propagation_ms === null ? "never" : <><CountUp to={r.propagation_ms} duration={0.8} trigger="load" /> ms</>}</span>
+                  <span className="metric">{r.propagation_ms === null ? "never" : <><Num v={r.propagation_ms} /> ms</>}</span>
                   <span className="muted">flag seen OFF</span>
                 </div>
                 <div>
-                  <span className="metric"><CountUp to={r.leaked_executions} duration={0.8} trigger="load" /></span>
+                  <span className="metric"><Num v={r.leaked_executions} /></span>
                   <span className="muted">runs past budget</span>
                 </div>
                 <div>
@@ -56,6 +69,6 @@ export default function ScenarioCard({
           ))}
         </div>
       )}
-    </SpotlightCard>
+    </BorderGlow>
   );
 }

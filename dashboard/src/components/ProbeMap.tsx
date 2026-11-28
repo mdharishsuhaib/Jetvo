@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GuardRow, Instance, Receipt, VStatus } from "../api";
 import { Glyph, fmtAge } from "./ui";
-import Radar from "./reactbits/Radar/Radar";
+import MagicRings from "./reactbits/MagicRings/MagicRings";
 
 type Row = Pick<GuardRow, "service" | "guard" | "instance_id"> & Partial<Omit<GuardRow, "status">> & { status: VStatus | "PENDING" };
 
@@ -70,28 +70,30 @@ export default function ProbeMap({ receipt, registry, flag, requestedOn, probing
           </strong>
         </div>
         <div className="src-emitter">
-          {/* React Bits Radar (WebGL2, tilted into 3D). No synthetic contacts or clutter: it only reflects
-              whether Jetvo is really probing right now (pulse) or idling between watch ticks (slow sweep). */}
+          {/* React Bits MagicRings (WebGL2): probe waves pulsing out of the control plane. No fake data: it only
+              reflects whether Jetvo is really probing right now (fast, bright) or idling between watch ticks. */}
           <div className={`emitter-scope ${probing ? "is-live" : ""}`} aria-hidden>
-            <Radar
-              mode={probing ? "pulse" : "sweep"}
-              speed={probing ? 1.6 : 0.5}
+            <MagicRings
               color={requestedOn === false ? "#3ddc97" : requestedOn ? "#ff5a36" : "#f5b83d"}
-              targets={0}
-              clutter={0}
-              ringCount={4}
-              spokeCount={6}
-              tilt={52}
-              scale={0.95}
-              glow={probing ? 1 : 0.55}
-              brightness={probing ? 1.15 : 0.8}
-              gridOpacity={0.7}
-              grain={0}
-              mouseInteraction={false}
-              dpr={1.5}
+              colorTwo={requestedOn === false ? "#1f8f5f" : requestedOn ? "#a8321c" : "#a87a1f"}
+              ringCount={probing ? 7 : 5}
+              motion="pulse"
+              speed={probing ? 1.8 : 0.45}
+              lineThickness={probing ? 2.6 : 2}
+              glow={probing ? 1.6 : 1.1}
+              baseRadius={0.3}
+              radiusStep={0.13}
+              expansion={0.14}
+              tilt={58}
+              dispersion={0.15}
+              opacity={1}
+              followMouse={false}
+              clickBurst={false}
+              theme="dark"
+              maxDevicePixelRatio={1.5}
             />
           </div>
-          <span className="small muted">{probing ? "Sweeping every second" : "Jetvo probe emitter"}</span>
+          <span className="small muted">{probing ? "Probing every guard now" : "Jetvo probe emitter"}</span>
         </div>
       </div>
 

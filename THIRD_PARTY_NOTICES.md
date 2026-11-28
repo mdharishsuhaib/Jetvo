@@ -9,9 +9,8 @@ apply to those files only.
 - Source: https://github.com/DavidHDev/react-bits ([reactbits.dev](https://reactbits.dev))
 - Licence: MIT + Commons Clause (see the React Bits repository for the full text)
 - Files: [`dashboard/src/components/reactbits/`](dashboard/src/components/reactbits/), copied into this repo with
-  [`dashboard/scripts/add-reactbits.mjs`](dashboard/scripts/add-reactbits.mjs). Components used: AnimatedContent, Aurora, CountUp,
-  DecryptedText, GradientText, HoldButton, Radar, ShinyText, SplitFlapText, SplitText, SpotlightCard,
-  StarBorder, StatusMark.
+  [`dashboard/scripts/add-reactbits.mjs`](dashboard/scripts/add-reactbits.mjs). Components used: BorderGlow, Counter,
+  DecryptedText, EchoText, HoldButton, LatticeLoader, MagicRings, SplitFlapText, StatusMark.
 - The Commons Clause forbids *selling* the components themselves (or a product whose value derives substantially
   from them). Jetvo uses them only for the dashboard's visual styling and is distributed free of charge.
 

@@ -78,13 +78,13 @@ jobs:
           if not p.exists():
               log = pathlib.Path("ci-out/verify.log")
               tail = log.read_text(errors="replace")[-1500:] if log.exists() else "no output"
-              print("::error title=Jetvo verify::" + esc("no receipt\n" + tail))
-              print("## Jetvo verify: no receipt (Jetvo unreachable)", file=out); raise SystemExit
+              print("::error title=Jetvo::" + esc("no receipt\n" + tail))
+              print("## Jetvo: no receipt (Jetvo unreachable)", file=out); raise SystemExit
           r = json.loads(p.read_text())
           lines = [f"{g['service']}/{g['guard']}: {g['status']} - {g['reason']}" for g in r["guards"]]
           level = "notice" if r["verdict"] == "VERIFIED" else "error"
-          print(f"::{level} title=Jetvo verify {r['verdict']}::" + esc(r["headline"] + "\n" + "\n".join(lines)))
-          print(f"## Jetvo verify: {r['verdict']}\n\n{r['headline']}\n", file=out)
+          print(f"::{level} title=Jetvo {r['verdict']}::" + esc(r["headline"] + "\n" + "\n".join(lines)))
+          print(f"## Jetvo {r['verdict']}\n\n{r['headline']}\n", file=out)
           print("| Service | Guard | Status | Protection | Reason |\n|---|---|---|---|---|", file=out)
           for g in r["guards"]:
               print(f"| {g['service']} | `{g['guard']}` | {g['status']} | {g.get('protection', '')} | {g['reason']} |", file=out)

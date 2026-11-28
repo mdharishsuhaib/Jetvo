@@ -3,7 +3,7 @@
 .top-in { display: flex; align-items: center; justify-content: space-between; height: 60px; }
 .brand { display: flex; align-items: center; gap: var(--s3); }
 .mark { color: var(--text); flex: none; }
-.word { font-size: 22px; font-weight: 800; letter-spacing: -0.03em; font-variation-settings: "wdth" 80; }
+.word { font-family: var(--f-display); font-size: 22px; font-weight: 800; letter-spacing: -0.03em; font-variation-settings: "wdth" 80; }
 .tag { color: var(--text-3); font-size: 13px; padding-left: var(--s3); border-left: 1px solid var(--line); }
 .tabs { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: var(--r3); }
 .tab { min-height: 36px; padding: 0 var(--s4); background: transparent; border: 0; border-radius: var(--r2); color: var(--text-2); font: 600 13px var(--f-sans); cursor: pointer; transition: background-color var(--m-in) var(--ease), color var(--m-in) var(--ease); }
@@ -47,7 +47,7 @@ main { padding: var(--s6) 0 var(--s8); }
   /* the board itself is React Bits SplitFlapText; this sets its frame and type */
   line-height: 1; font-weight: 800; margin: var(--s3) 0 var(--s4); color: var(--text-3); position: relative; width: fit-content; max-width: 100%;
 }
-.verdict-word .split-flap-text { font-family: var(--f-sans); font-weight: 800; font-variation-settings: "wdth" 62; letter-spacing: 0; }
+.verdict-word .split-flap-text { font-family: var(--f-display); font-weight: 800; font-variation-settings: "wdth" 62; letter-spacing: 0; }
 .is-probing .verdict-word { animation: breathe 1.4s ease-in-out infinite; }
 /* a verdict measured against a flag state that no longer holds is history, not status */
 .verdict-word.is-stale .split-flap-text { opacity: .45; filter: grayscale(1); }

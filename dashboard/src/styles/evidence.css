@@ -11,16 +11,19 @@
   position: relative; margin: -7px 14px 0; padding: var(--s5) var(--s5) var(--s6);
   background: var(--paper); color: var(--paper-ink); font: 12px/1.55 var(--f-mono);
   transform-origin: top;
-  /* the feed-out is React Bits AnimatedContent (wipe down) */
   /* torn thermal-paper bottom edge */
   -webkit-mask: linear-gradient(#000 0 0) top / 100% calc(100% - 8px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 12px 8px repeat-x;
   mask: linear-gradient(#000 0 0) top / 100% calc(100% - 8px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 12px 8px repeat-x;
 }
+/* the paper feeds out of the printer slot, top first */
+.paper--feed { animation: paper-feed .7s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes paper-feed { from { clip-path: inset(0 0 100% 0); transform: translateY(-18px); } to { clip-path: inset(0 0 0 0); transform: none; } }
+@media (prefers-reduced-motion: reduce) { .paper--feed { animation: none; } }
 .paper-head { text-align: center; color: var(--paper-mute); padding-bottom: var(--s3); border-bottom: 1px dashed #b8b1a2; }
 .paper-brand { color: var(--paper-ink); font-weight: 700; letter-spacing: .14em; }
 .stamp {
   margin: var(--s4) auto; width: fit-content; padding: 6px 18px;
-  font: 800 26px/1 var(--f-sans); font-variation-settings: "wdth" 70; letter-spacing: .04em;
+  font: 800 26px/1 var(--f-display); font-variation-settings: "wdth" 70; letter-spacing: .04em;
   border: 3px double currentColor; border-radius: var(--r2);
 }
 .stamp--VERIFIED { color: #127a4b; }

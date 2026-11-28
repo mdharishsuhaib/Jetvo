@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, can, getWorkspace, setWorkspace, type AuditRow, type Config, type Credential, type FlagRow, type Incident, type Instance, type LiveRun, type Me, type Notifications as Notes, type Overview as OverviewData, type Receipt, type Run, type RunSummary, type Status, type SweepSummary, type WatchStatus, type WorkspaceInfo } from "./api";
-import DecryptedText from "./components/reactbits/DecryptedText/DecryptedText";
+import LatticeLoader from "./components/reactbits/LatticeLoader/LatticeLoader";
 import ScenarioCard from "./components/ScenarioCard";
 import VerifyPanel from "./components/VerifyPanel";
 import Login from "./components/Login";
@@ -306,7 +306,8 @@ function Console({ me, onSignOut, onSwitch }: { me: Me; onSignOut: () => void; o
                   <h3>
                     Drill {live.id} ·{" "}
                     {live.status === "running"
-                      ? <DecryptedText text="RUNNING" speed={60} maxIterations={14} animateOn="view" />
+                      ? <LatticeLoader label="RUNNING" pattern="orbit" color="#3ddc97" glow glowColor="#3ddc97"
+                          cellSize={5} gap={2} fontSize={18} showTimer style={{ display: "inline-flex", verticalAlign: "middle" }} />
                       : <span className={`verdict-${live.status}`}>{live.status === "pass" ? "PROVEN" : live.status.toUpperCase()}</span>}
                   </h3>
                 </div>

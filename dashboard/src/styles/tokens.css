@@ -26,7 +26,9 @@
   --paper-ink: #1d1c19;
   --paper-mute: #6f6a5f;
   /* type */
-  --f-sans: "Archivo Variable", "Archivo", system-ui, sans-serif;
+  --f-sans: "Geist Variable", "Geist", system-ui, sans-serif;
+  /* condensed display face, only for uppercase words with no descenders (verdict, stamp, wordmark) */
+  --f-display: "Archivo Variable", "Archivo", system-ui, sans-serif;
   --f-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Consolas, monospace;
   /* 4px spacing scale */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px;
