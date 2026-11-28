@@ -18,7 +18,16 @@ jobs:
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - name: pytest
+        run: |
+          set +e
+          pytest -q -rfE -p no:warnings > pytest.log 2>&1
+          code=$?
+          cat pytest.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=pytest failed::$(grep -E '^(FAILED|ERROR)|Error|assert' pytest.log | tail -n 25 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')"
+          fi
+          exit $code
 
   verify-and-drill:
     runs-on: ubuntu-latest
@@ -46,15 +55,15 @@ jobs:
           [ "$code" = "401" ] || { echo "expected 401, got $code"; exit 1; }
       - name: Kill switch + verify (exit 0 VERIFIED / 1 FAILED / 2 UNKNOWN)
         run: |
-          mkdir -p reports
+          mkdir -p ci-out   # reports/ is the Jetvo container's data mount (root-owned on Linux)
           set +e
-          jetvo verify --kill --wait 20 --out reports/receipt.json > reports/verify.log 2>&1
+          jetvo verify --kill --wait 20 --out ci-out/receipt.json > ci-out/verify.log 2>&1
           code=$?
           set -e
-          cat reports/verify.log
+          cat ci-out/verify.log
           if [ "$code" -ne 0 ]; then
             reg=$(curl -s -H "Authorization: Bearer $JETVO_ADMIN_TOKEN" localhost:7070/api/registry | head -c 600)
-            msg=$(printf 'exit %s\n%s\nregistry: %s' "$code" "$(tail -c 2500 reports/verify.log)" "$reg" | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            msg=$(printf 'exit %s\n%s\nregistry: %s' "$code" "$(tail -c 2500 ci-out/verify.log)" "$reg" | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
             echo "::error title=jetvo verify exit $code::$msg"
           fi
           exit $code
@@ -65,9 +74,9 @@ jobs:
           import json, os, pathlib
           def esc(s): return s.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
           out = open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8")
-          p = pathlib.Path("reports/receipt.json")
+          p = pathlib.Path("ci-out/receipt.json")
           if not p.exists():
-              log = pathlib.Path("reports/verify.log")
+              log = pathlib.Path("ci-out/verify.log")
               tail = log.read_text(errors="replace")[-1500:] if log.exists() else "no output"
               print("::error title=Jetvo verify::" + esc("no receipt\n" + tail))
               print("## Jetvo verify: no receipt (Jetvo unreachable)", file=out); raise SystemExit
@@ -104,7 +113,7 @@ jobs:
           [ "${{ steps.drill.outputs.status }}" = "unknown" ] || { echo "expected UNKNOWN (no real traffic), got ${{ steps.drill.outputs.status }}"; exit 1; }
       - uses: actions/upload-artifact@v5
         if: always()
-        with: { name: jetvo-receipt, path: reports/ }
+        with: { name: jetvo-receipt, path: ci-out/ }
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100

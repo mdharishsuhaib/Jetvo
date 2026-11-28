@@ -22,3 +22,4 @@ flagsmith.json
 
 .e2e-owner.json
 deploy/backups/
+ci-out/
