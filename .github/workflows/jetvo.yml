@@ -64,7 +64,8 @@ jobs:
           print(f"\nsha-256 `{r['integrity']['sha256']}`")
           PY
       - name: Re-enable flag for drills
-        run: curl -s -X POST localhost:7070/api/flags/payments_v2 -H "Authorization: Bearer $JETVO_ADMIN_TOKEN" -H 'content-type: application/json' -d '{"enabled":true}'
+        run: |
+          curl -s -X POST localhost:7070/api/flags/payments_v2 -H "Authorization: Bearer $JETVO_ADMIN_TOKEN" -H 'content-type: application/json' -d '{"enabled":true}'
       - name: Write host-side state file
         run: |
           mkdir -p .jetvo
