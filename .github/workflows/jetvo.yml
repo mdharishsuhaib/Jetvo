@@ -102,16 +102,16 @@ jobs:
       # The kill switch itself is proven above by `jetvo verify` (dry-run probes: they execute nothing).
       - name: Drill payments_v2 (no real traffic in CI -> must report UNKNOWN)
         id: drill
-        continue-on-error: true
         uses: ./
         with:
           config: jetvo.yaml
           scenarios: normal_toggle
+          allow-unknown: "true"   # expected here; the next step asserts the status is exactly unknown
       - name: Drill refused to claim proof without real traffic
         run: |
           echo "drill status: ${{ steps.drill.outputs.status }}"
           [ "${{ steps.drill.outputs.status }}" = "unknown" ] || { echo "expected UNKNOWN (no real traffic), got ${{ steps.drill.outputs.status }}"; exit 1; }
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: jetvo-receipt, path: ci-out/ }
       - name: Logs on failure

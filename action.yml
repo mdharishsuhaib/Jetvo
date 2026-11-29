@@ -20,6 +20,9 @@ inputs:
   python-version:
     description: "Python version used to run Jetvo"
     default: "3.12"
+  allow-unknown:
+    description: "Do not fail the step on UNKNOWN (no real traffic to measure); the status output still says unknown"
+    default: "false"
 
 outputs:
   status:
@@ -43,6 +46,7 @@ runs:
         JETVO_FLAG: ${{ inputs.flag }}
         JETVO_SCENARIOS: ${{ inputs.scenarios }}
         JETVO_REPORT_DIR: ${{ inputs.report-dir }}
+        JETVO_ALLOW_UNKNOWN: ${{ inputs.allow-unknown }}
       run: |
         args=(drill -c "$JETVO_CONFIG" --report-dir "$JETVO_REPORT_DIR")
         [ -n "$JETVO_FLAG" ] && args+=(--flag "$JETVO_FLAG")
@@ -69,10 +73,14 @@ runs:
                     print(f"| {sc['title']} | {name} | {r['verdict'].upper()} | {prop} | {r['leaked_executions']} | {r['finding']} |")
         PY
         } >> "$GITHUB_STEP_SUMMARY"
+        if [ "$code" = "2" ] && [ "$JETVO_ALLOW_UNKNOWN" = "true" ]; then
+          echo "::notice title=Jetvo drill UNKNOWN::No real traffic to measure, so the drill reports UNKNOWN instead of claiming proof (allow-unknown: true)."
+          exit 0
+        fi
         exit $code
     - name: Upload proof reports
       if: always()
-      uses: actions/upload-artifact@v5
+      uses: actions/upload-artifact@v7
       with:
         name: jetvo-reports
         path: ${{ inputs.report-dir }}
