@@ -234,7 +234,7 @@ class Store:
         if before:
             q, p = q + " and created_at<?", p + [before]
         with self.lock:
-            rows = self.db.all(q + " order by created_at desc, id desc limit ?", p + [limit])
+            rows = self.db.all(q + " order by seq desc limit ?", p + [limit])   # chain order, never a ms tie
         out = []
         for r in rows:
             rec = json.loads(r["receipt"])
