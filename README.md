@@ -13,10 +13,11 @@ You flip a kill switch OFF in Flagsmith and the dashboard says **OFF**. But a wo
 can still take payments. Jetvo **asks every running service, "would you run this right now?"**, without running
 it, and returns **VERIFIED**, **FAILED** or **UNKNOWN** with a tamper-evident receipt.
 
-[![Watch the 2-minute demo](docs/img/demo-poster.jpg)](docs/demo/Jetvo-demo.mp4)
+[![Watch the 2-minute demo on YouTube](docs/img/demo-poster.jpg)](https://youtu.be/nzV7OGJg_F0)
 
-**[▶ Watch the 2-minute demo](docs/demo/Jetvo-demo.mp4)** · [Quick start](#quick-start-5-minutes) ·
-[How Flagsmith is used](#how-flagsmith-is-used) · [Use it in your app](#use-jetvo-in-your-own-app)
+**[▶ Watch the 2-minute demo (YouTube)](https://youtu.be/nzV7OGJg_F0)** · [Quick start](#quick-start-5-minutes) ·
+[How Flagsmith is used](#how-flagsmith-is-used) · [Use it in your app](#use-jetvo-in-your-own-app) ·
+[Download the MP4](https://github.com/mdharishsuhaib/Jetvo/raw/main/docs/demo/Jetvo-demo.mp4)
 
 ```bash
 git clone https://github.com/mdharishsuhaib/Jetvo.git jetvo && cd jetvo
